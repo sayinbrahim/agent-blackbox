@@ -260,6 +260,7 @@ public class StopGateRunTests
     {
         using var p = new TempProject();
         Directory.CreateDirectory(p.Path(".blackbox", "sessions"));
+        File.WriteAllText(p.Path(".blackbox", "config.json"), """{ "guard": { "stop_gate": "warn" } }""");
         var payloads = new[]
         {
             new JsonObject { ["session_id"] = "s1", ["cwd"] = p.Root, ["hook_event_name"] = "SessionStart", ["source"] = "startup" },
@@ -291,5 +292,22 @@ public class StopGateRunTests
             t.Add(r);
         }
         Assert.Equal(["tests/ATests.cs"], t.TestFilesSincePass);
+    }
+}
+
+public class StopGateOffTests
+{
+    [Fact]
+    public void GateOff_WritesNoStateFile_AndTurningItOnLaterRebuilds()
+    {
+        using var p = new TempProject();
+        Directory.CreateDirectory(p.Path(".blackbox", "sessions"));
+        var b = new JsonObject { ["session_id"] = "s1", ["cwd"] = p.Root, ["hook_event_name"] = "SessionStart", ["source"] = "startup" };
+        HookRecorder.Record("", b.ToJsonString(), p.Root, "t", DateTimeOffset.UnixEpoch);
+        Assert.False(Directory.Exists(p.Path(".blackbox", "state")));
+
+        var config = new BlackboxConfig { Guard = JsonNode.Parse("""{ "stop_gate": "block" }""") };
+        Assert.Equal(GateAction.None, StopGate.Run(p.Root, "s1", config, "t", DateTimeOffset.UnixEpoch)!.Action);
+        Assert.True(File.Exists(GateState.PathFor(p.Path(".blackbox"), "s1")));
     }
 }

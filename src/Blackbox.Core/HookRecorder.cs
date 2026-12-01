@@ -50,7 +50,8 @@ public static class HookRecorder
 
     /// <summary>Appends a record and steps the Stop gate's state cache. A cache failure is logged; the record stands.</summary>
     public static JsonObject Append(string blackboxDir, JsonObject record, DateTimeOffset now, BlackboxConfig config) =>
-        new SessionStore(blackboxDir).Append(record, now, onAppended: (path, r) =>
+        // With the gate off nothing reads the cache, so the hot path does no extra I/O; a later Stop with the gate on rebuilds it.
+        new SessionStore(blackboxDir).Append(record, now, onAppended: GateSettings.From(config).Mode == "off" ? null : (path, r) =>
         {
             try
             {
