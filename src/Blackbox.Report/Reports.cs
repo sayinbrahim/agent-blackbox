@@ -62,9 +62,17 @@ public static class HtmlReport
         Tile(sb, "Errors", a.Errors.ToString(CultureInfo.InvariantCulture));
         sb.Append("</div><div class=\"status\">");
         sb.Append($"<span class=\"badge {(s.Verify.Ok ? "ok" : "bad")}\">CHAIN {E(Fmt.Chain(s).ToUpperInvariant())}</span>");
-        var cls = a.Freshness.State switch { VerificationState.Verified => "ok", VerificationState.Failed => "bad", _ => "warn" };
+        var cls = a.Freshness.State switch { VerificationState.Verified or VerificationState.Partial => "ok", VerificationState.Failed => "bad", _ => "warn" };
         sb.Append($"<span class=\"badge {cls}\">VERIFICATION {a.Freshness.Label}</span></div>");
         sb.Append($"<p class=\"msg\">{(a.Freshness.State == VerificationState.Stale ? "⚠ " : "")}{E(a.Freshness.Message)}</p>");
+        if (a.GuardSummary is { } guard)
+        {
+            sb.Append($"<p class=\"msg\">Guard: {E(guard)}</p>");
+        }
+        if (a.TestFilesSincePass.Count > 0)
+        {
+            sb.Append($"<p class=\"msg\">Test files edited since the last passing run: {E(string.Join(", ", a.TestFilesSincePass))}</p>");
+        }
         return sb.ToString();
     }
 
@@ -171,7 +179,16 @@ public static class MarkdownReport
         sb.AppendLine($"| Branch | {Cell(s.Branch ?? "unknown")}{(s.Head is { Length: >= 7 } h ? $" @ `{h[..7]}`" : "")} |");
         sb.AppendLine($"| Prompts · tool calls · files · errors | {a.PromptCount} · {a.ToolCalls} · {a.Files.Count} · {a.Errors} |");
         sb.AppendLine($"| Chain | {Cell(Fmt.Chain(s))} |");
-        sb.AppendLine($"| Verification | **{a.Freshness.Label}**: {Cell(a.Freshness.Message)} |").AppendLine();
+        sb.AppendLine($"| Verification | **{a.Freshness.Label}**: {Cell(a.Freshness.Message)} |");
+        if (a.GuardSummary is { } guard)
+        {
+            sb.AppendLine($"| Guard | {Cell(guard)} |");
+        }
+        if (a.TestFilesSincePass.Count > 0)
+        {
+            sb.AppendLine($"| Test files edited since the last passing run | {Cell(string.Join(", ", a.TestFilesSincePass))} |");
+        }
+        sb.AppendLine();
 
         sb.AppendLine("### Timeline").AppendLine();
         foreach (var g in a.Groups)

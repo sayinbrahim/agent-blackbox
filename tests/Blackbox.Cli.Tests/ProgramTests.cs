@@ -135,7 +135,7 @@ public class InstallerTests
         Installer.Install(p.Root, false, false, null);
 
         Assert.True(File.Exists(p.Path(".blackbox", "config.json")));
-        Assert.Equal("errors.log\n.lock\n", File.ReadAllText(p.Path(".blackbox", ".gitignore")));
+        Assert.Equal("errors.log\n.lock\nstate/\n", File.ReadAllText(p.Path(".blackbox", ".gitignore")));
         var hooks = Settings(p)["hooks"]!.AsObject();
         Assert.Equal(Installer.Events, hooks.Select(h => h.Key));
         Assert.Equal("bbx hook PostToolUse", hooks["PostToolUse"]![0]!["hooks"]![0]!["command"]!.GetValue<string>());
@@ -448,5 +448,147 @@ public class AgentHookTests
         var record = JsonNode.Parse(File.ReadAllLines(Directory.GetFiles(p.Path(".blackbox", "sessions")).Single()).Single())!;
         Assert.Equal(("FileModified", "src/a.cs", "afterFileEdit"), (record["kind"]!.GetValue<string>(), record["data"]!["file"]!.GetValue<string>(), record["data"]!["agent_tool"]!.GetValue<string>()));
         Assert.False(File.Exists(p.Path(".blackbox", "errors.log")));
+    }
+}
+
+[Collection("console")]
+public class StopGateEndToEndTests
+{
+    private static readonly string[] AllEvents =
+    [
+        "SessionStart.json", "UserPromptSubmit.json", "PreToolUse.edit.json", "PostToolUse.edit.json",
+        "PostToolUse.read.json", "PostToolUseFailure.bash.json", "PostToolUse.bash-test.json", "Stop.json", "SessionEnd.json",
+    ];
+
+    private static string Hook(TempProject p, string fixture)
+    {
+        using var stdout = new StringWriter();
+        Assert.Equal(0, Program.RunHook("", new StringReader(Fixtures.Load(fixture, p.Root)), p.Root, stdout: stdout));
+        return stdout.ToString();
+    }
+
+    private static TempProject Project(bool guard)
+    {
+        var p = new TempProject();
+        Installer.Install(p.Root, false, false, null, guard: guard);
+        Directory.CreateDirectory(p.Path("src"));
+        File.WriteAllText(p.Path("src", "sample.txt"), "line one\nline two changed\nline three\n");
+        return p;
+    }
+
+    [Fact]
+    public void GuardOff_NoEventWritesToStdout()
+    {
+        using var p = Project(guard: false);
+        foreach (var f in AllEvents.Concat(["PostToolUse.edit.json", "Stop.json"]))
+        {
+            Assert.Equal("", Hook(p, f));
+        }
+    }
+
+    [Fact]
+    public void GuardOn_OnlyStopSpeaks_AndOnlyWhenStale()
+    {
+        using var p = Project(guard: true);
+        foreach (var f in AllEvents)
+        {
+            Assert.Equal("", Hook(p, f)); // the test ran after the edit: VERIFIED, so Stop is silent too
+        }
+        foreach (var f in new[] { "UserPromptSubmit.json", "PreToolUse.edit.json", "PostToolUse.edit.json" })
+        {
+            Assert.Equal("", Hook(p, f));
+        }
+
+        var stdout = Hook(p, "Stop.json");
+        var line = Assert.Single(stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        var json = JsonNode.Parse(line)!;
+        Assert.Equal("block", json["decision"]!.GetValue<string>());
+        Assert.StartsWith("bbx: verification is STALE. src/sample.txt changed at", json["reason"]!.GetValue<string>());
+        Assert.False(File.Exists(p.Path(".blackbox", "errors.log")));
+
+        var (code, output, _) = Capture(() => Program.Verify(p.Root));
+        Assert.Equal(0, code);
+        Assert.Contains("verified", output);
+    }
+
+    [Fact]
+    public void KillSwitch_SilencesTheGate()
+    {
+        using var p = Project(guard: true);
+        foreach (var f in new[] { "SessionStart.json", "UserPromptSubmit.json", "PostToolUse.bash-test.json", "PostToolUse.edit.json" })
+        {
+            Hook(p, f);
+        }
+        Environment.SetEnvironmentVariable("BBX_GUARD", "off");
+        try
+        {
+            Assert.Equal("", Hook(p, "Stop.json"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BBX_GUARD", null);
+        }
+        Assert.Contains("\"decision\":\"block\"", Hook(p, "Stop.json"));
+    }
+
+    [Fact]
+    public void BrokenLogOrConfig_IsSilent_AndLogged()
+    {
+        using var p = Project(guard: true);
+        foreach (var f in new[] { "SessionStart.json", "UserPromptSubmit.json", "PostToolUse.bash-test.json", "PostToolUse.edit.json" })
+        {
+            Hook(p, f);
+        }
+        var log = Directory.GetFiles(p.Path(".blackbox", "sessions")).Single();
+        File.AppendAllText(log, "{ not a record\n");
+        Directory.Delete(p.Path(".blackbox", "state"), recursive: true);
+        Assert.Equal("", Hook(p, "Stop.json"));
+        Assert.True(File.Exists(p.Path(".blackbox", "errors.log")));
+
+        using var q = Project(guard: true);
+        File.WriteAllText(q.Path(".blackbox", "config.json"), "{ broken");
+        Assert.Equal("", Hook(q, "Stop.json"));
+        Assert.True(File.Exists(q.Path(".blackbox", "errors.log")));
+    }
+
+    [Fact]
+    public void InitGuard_TurnsOnTheGate_KeepsUserConfig_AndPlainInitShowsATip()
+    {
+        using var p = new TempProject();
+        var plain = Installer.Install(p.Root, false, false, null);
+        Assert.Contains(plain, l => l.StartsWith("Tip: run \"bbx init --guard\"", StringComparison.Ordinal));
+
+        var config = JsonNode.Parse(File.ReadAllText(p.Path(".blackbox", "config.json")))!.AsObject();
+        config["record_prompts"] = "hash";
+        File.WriteAllText(p.Path(".blackbox", "config.json"), config.ToJsonString());
+        Installer.Install(p.Root, false, false, null, guard: true);
+
+        var after = JsonNode.Parse(File.ReadAllText(p.Path(".blackbox", "config.json")))!;
+        Assert.Equal(("block", "hash"), (after["guard"]!["stop_gate"]!.GetValue<string>(), after["record_prompts"]!.GetValue<string>()));
+        Assert.DoesNotContain(Installer.Install(p.Root, false, false, null), l => l.StartsWith("Tip:", StringComparison.Ordinal));
+
+        // an install from before 0.4 gets state/ ignored once, without touching its other lines
+        File.WriteAllText(p.Path(".blackbox", ".gitignore"), "errors.log\n.lock\nmine\n");
+        Installer.Install(p.Root, false, false, null);
+        Installer.Install(p.Root, false, false, null);
+        Assert.Equal("errors.log\n.lock\nmine\nstate/\n", File.ReadAllText(p.Path(".blackbox", ".gitignore")));
+    }
+
+    private static (int Exit, string Stdout, string Stderr) Capture(Func<int> run)
+    {
+        var (o, e) = (Console.Out, Console.Error);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+        try
+        {
+            return (run(), stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(o);
+            Console.SetError(e);
+        }
     }
 }
