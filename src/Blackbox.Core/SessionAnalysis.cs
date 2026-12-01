@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Blackbox.Core;
 
-public enum VerificationState { Unverified, Verified, Stale, Failed }
+public enum VerificationState { Unverified, Verified, Partial, Stale, Failed }
 
 public sealed record Freshness(VerificationState State, JsonObject? LastTest, JsonObject? ChangeAfterTest, string Message)
 {
@@ -39,6 +39,12 @@ public sealed partial class SessionAnalysis
     public int Errors { get; }
     public TimeSpan Duration => Session.End - Session.Start;
 
+    /// <summary>"blocked 1×, agent ran tests, VERIFIED", or null when the Stop gate never acted in this session.</summary>
+    public string? GuardSummary { get; }
+
+    /// <summary>Test files edited since the last passing test run: a reviewer should look at what changed in them.</summary>
+    public IReadOnlyList<string> TestFilesSincePass { get; }
+
     public SessionAnalysis(SessionLog session, BlackboxConfig config)
     {
         Session = session;
@@ -50,56 +56,56 @@ public sealed partial class SessionAnalysis
         Files = ComputeFiles(session);
         Anomalies = ComputeAnomalies(records, Files, config);
         Groups = ComputeGroups(session);
+        var tracker = new FreshnessTracker(config);
+        foreach (var r in records)
+        {
+            tracker.Add(r);
+        }
+        TestFilesSincePass = [.. tracker.TestFilesSincePass];
+        GuardSummary = ComputeGuardSummary(records, Freshness);
+    }
+
+    private static string? ComputeGuardSummary(IReadOnlyList<JsonObject> records, Freshness f)
+    {
+        var gate = records.Where(r => r.Kind() is "GuardBlocked" or "GuardWarned" or "GuardGaveUp").ToList();
+        if (gate.Count == 0)
+        {
+            return null;
+        }
+        var parts = new List<string>();
+        var blocks = gate.Count(r => r.Kind() == "GuardBlocked");
+        if (blocks > 0)
+        {
+            parts.Add($"blocked {blocks}×");
+            var firstBlock = gate.First(r => r.Kind() == "GuardBlocked").Seq();
+            if (records.Any(r => r.Kind() == "TestCompleted" && r.Seq() > firstBlock))
+            {
+                parts.Add("agent ran tests");
+            }
+        }
+        if (gate.Count(r => r.Kind() == "GuardWarned") is > 0 and var warned)
+        {
+            parts.Add($"warned {warned}×");
+        }
+        if (gate.Any(r => r.Kind() == "GuardGaveUp"))
+        {
+            parts.Add("gave up blocking");
+        }
+        parts.Add(f.Label);
+        return string.Join(", ", parts);
     }
 
     public static Freshness ComputeFreshness(IEnumerable<JsonObject> records, BlackboxConfig config)
     {
-        JsonObject? lastTest = null;
-        JsonObject? changeAfterTest = null;
-        JsonObject? anyChange = null;
+        var t = new FreshnessTracker(config);
         foreach (var r in records)
         {
-            if (r.Kind() == "TestCompleted")
-            {
-                lastTest = r;
-                changeAfterTest = null;
-            }
-            else if (IsSourceChange(r, config))
-            {
-                anyChange = r;
-                changeAfterTest ??= lastTest is null ? null : r;
-            }
+            t.Add(r);
         }
-
-        if (lastTest is null)
-        {
-            return new(VerificationState.Unverified, null, null, anyChange is null
-                ? "No source changes and no test runs recorded. Verification is UNVERIFIED."
-                : "Source changed but no test run was recorded. Verification is UNVERIFIED.");
-        }
-        if (lastTest.O("data")?["success"] is null)
-        {
-            return new(VerificationState.Unverified, lastTest, changeAfterTest,
-                $"A test command ran at {Clock(lastTest)}, but its result was not recorded (this agent's hooks don't report exit codes). Verification is UNVERIFIED.");
-        }
-        var passed = lastTest.O("data").B("success") == true;
-        if (!passed)
-        {
-            return new(VerificationState.Failed, lastTest, changeAfterTest, $"Last test run at {Clock(lastTest)} failed. Verification is FAILED.");
-        }
-        if (changeAfterTest is not null)
-        {
-            return new(VerificationState.Stale, lastTest, changeAfterTest,
-                $"Source changed at {Clock(changeAfterTest)} after last passing test at {Clock(lastTest)}. Verification is STALE.");
-        }
-        return new(VerificationState.Verified, lastTest, null,
-            $"Tests passed at {Clock(lastTest)}, after the last source change. This shows the tests passed, not that the code is correct.");
+        return t.Freshness(config);
     }
 
-    private static bool IsSourceChange(JsonObject r, BlackboxConfig config) =>
-        r.Kind() is "FileCreated" or "FileModified" or "FileDeleted"
-        && r.O("data").B("success") != false
-        && config.IsSource(r.O("data").S("file"));
+    private static bool IsSourceChange(JsonObject r, BlackboxConfig config) => FreshnessTracker.IsSourceChange(r, config);
 
     private static List<FileTouch> ComputeFiles(SessionLog session) =>
         [.. session.Records.Where(r => r.IsFileChange() && r.O("data").B("success") != false)
@@ -192,6 +198,12 @@ public sealed partial class SessionAnalysis
                 return "Agent finished responding";
             case "PromptSubmitted":
                 return d.S("prompt") ?? (d.S("prompt_hash") is not null ? "(prompt stored as hash)" : "(prompt not recorded)");
+            case "GuardBlocked":
+                return $"bbx stopped \"done\": {d.S("state")} ({d.I("block_no")}/{d.I("max_blocks")})";
+            case "GuardWarned":
+                return $"bbx would stop \"done\": {d.S("state")} (warn mode)";
+            case "GuardGaveUp":
+                return $"bbx let \"done\" through after {d.I("blocks")} blocks: {d.S("state")}";
             case "ToolBlocked":
                 return $"Blocked by guard ({d.S("rule") ?? "?"}): {DescribeTool(r)}";
         }
@@ -245,6 +257,10 @@ public sealed partial class SessionAnalysis
             found = true;
             (t, f, p, s) = (Int(m2, "t"), Int(m2, "f"), Int(m2, "p"), Int(m2, "s"));
         }
+        if (!found && NoTests().IsMatch(output))
+        {
+            return new TestCounts(0, 0, 0, 0); // the runner says nothing ran: that is a count of zero, not an unknown
+        }
         return found ? new TestCounts(p, f, s, t) : null;
     }
 
@@ -259,6 +275,10 @@ public sealed partial class SessionAnalysis
     }
 
     // "Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12"
+    // dotnet: "No test matches the given testcase filter" / "No test is available"; pytest: "no tests ran"; jest: "No tests found"
+    [GeneratedRegex(@"No test matches the given testcase filter|No test is available in|\bno tests ran\b|No tests found", RegexOptions.IgnoreCase)]
+    private static partial Regex NoTests();
+
     [GeneratedRegex(@"(?:Passed|Failed)!\s+-\s+Failed:\s+(?<f>\d+),\s+Passed:\s+(?<p>\d+),\s+Skipped:\s+(?<s>\d+),\s+Total:\s+(?<t>\d+)")]
     private static partial Regex VsTestSummary();
 

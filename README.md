@@ -73,7 +73,7 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 
 | Command | What it does |
 |---|---|
-| `bbx init [--local] [--private] [--guard] [--agent <name>]` | Creates `.blackbox/` and merges hooks into `.claude/settings.json` (`--local`: `settings.local.json` with this binary's absolute path). Keeps existing settings, backs them up first, and does nothing the second time. `--guard` also installs the pre-flight guard. `--agent codex\|cursor\|copilot` writes that agent's hook config instead (experimental, see below). |
+| `bbx init [--local] [--private] [--guard] [--agent <name>]` | Creates `.blackbox/` and merges hooks into `.claude/settings.json` (`--local`: `settings.local.json` with this binary's absolute path). Keeps existing settings, backs them up first, and does nothing the second time. `--guard` also turns on the Stop gate and the pre-flight guard. `--agent codex\|cursor\|copilot` writes that agent's hook config instead (experimental, see below). |
 | `bbx init --uninstall` | Removes the bbx hooks. Leaves `.blackbox/` alone. |
 | `bbx verify` | Recomputes every hash chain and checks the chain heads anchored in git commits. Exit code 1 if a record was edited, deleted or reordered, or a log no longer matches its anchor. |
 | `bbx anchor [--install-hook [--local]]` | Prints `Blackbox-Head` trailers for the staged session logs, or installs the git hook that adds them to every commit. |
@@ -83,7 +83,7 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 | `bbx report [session] [--format html\|md] [-o file]` | Single-file HTML incident report (no scripts, works offline), or Markdown for a PR description. |
 | `bbx investigate --commit <sha>` | The recorded sessions behind a commit, with the prompts, the build and test evidence at commit time, and any changed files that no session explains. |
 | `bbx check [--require-trace <regex>] [--require-tests] [--base <ref>]` | CI gate for AI-written code. Exit code 1 when a rule fails or a session log fails chain verification. See below. |
-| `bbx hook <event> [--agent <name>]` | Called by the agent. Always exits 0 and never prints, so the recorder can't break the agent. |
+| `bbx hook <event> [--agent <name>]` | Called by the agent. Always exits 0 and prints nothing, so the recorder can't break the agent. The one exception is the opt-in Stop gate (below). |
 | `bbx guard [--agent <name>]` | Called by the agent before a tool runs, when the guard is installed. Exit code 2 blocks the call and tells the agent why. Any error allows the call. |
 
 `session` is an id prefix and defaults to the latest session.
@@ -140,9 +140,33 @@ These adapters follow each agent's published hook documentation (November 2026).
 
 The extension in [vscode/](vscode/) puts an amber bar in the gutter next to every AI-written line. Hover the line to see the session, prompt and tool behind it, and the status bar shows the file's AI share. It calls `bbx blame --json`, so it needs bbx 0.3.0 or later on PATH (or `agentBlackbox.bbxPath`). Every [GitHub Release](https://github.com/sayinbrahim/agent-blackbox/releases) carries the `.vsix`: download it and run `code --install-extension agent-blackbox-<version>.vsix`, or use **Extensions → … → Install from VSIX**.
 
+### Guard: the Stop gate
+
+`bbx init --guard` sets `guard.stop_gate` to `block`. When the agent says it is done but the recorded evidence is STALE (source changed after the last passing test run) or FAILED, bbx keeps it going with a short reason:
+
+```
+bbx: verification is STALE. src/Orders/OrderService.cs changed at 15:45:11, after the last passing test run at 15:33:36.
+Run the tests (e.g. "dotnet test") before finishing, or explain why tests can't run.
+```
+
+bbx doesn't run your tests at every stop. It checks the evidence: what the agent ran and what changed afterwards, from the hash-chained log. So the check takes milliseconds, and the agent decides how to test. Making an agent finish with green tests is a common pattern; bbx's version rests on the recorded evidence and puts every block in the report (`Guard: blocked 1×, agent ran tests, VERIFIED`). [stop-gate-demo.md](docs/flight-reports/stop-gate-demo.md) is a real Claude Code session: asked to change the retry count, the agent tried to finish, bbx stopped it, it ran `dotnet test` and finished VERIFIED.
+
+```json
+"guard": { "stop_gate": "block", "stop_gate_on_unverified": false, "max_blocks_per_change": 2 },
+"verification": { "min_tests": 1, "filtered_runs": "partial" }
+```
+
+- `stop_gate`: `off` (default), `warn` (record a `GuardWarned`, don't stop the agent) or `block`. Any other value counts as `off`.
+- `stop_gate_on_unverified`: also block when source changed and no test ran at all. Sessions that only touch docs are never blocked.
+- `max_blocks_per_change`: after this many blocks since the last passing test run, bbx records `GuardGaveUp` and lets the agent finish. A passing run resets the count. The reason always leaves a way out ("or explain why"), so the agent is never cornered.
+- `BBX_GUARD=off` in the environment turns the gate (and the pre-flight guard) off, whatever the config says.
+- Codex reads the same block format and Cursor gets the reason as a follow-up message. Copilot CLI has no stop decision, so there the gate only warns.
+
+Cheap ways past the gate don't count. A passing run with fewer than `min_tests` tests (`dotnet test --filter Nope` → 0 tests, or "No test matches the given testcase filter") is not evidence. A filtered run (`--filter`, `-k`, `-t`, `--testNamePattern`) passes the gate but shows as `PARTIAL` in reports. Test files edited since the last passing run are listed in the report for the reviewer. Output bbx can't parse is never given made-up counts.
+
 ### Pre-flight guard
 
-Recording tells you what went wrong afterwards. The guard stops a few things before they happen. It is opt-in: `bbx init --guard` adds a `PreToolUse` hook that checks Bash, PowerShell and file-edit calls, and blocks the call when a rule matches. The agent is told which rule matched and why, and the block shows up in `bbx timeline` and the report.
+Recording tells you what went wrong afterwards. The pre-flight guard stops a few things before they happen. It is opt-in: `bbx init --guard` also adds a `PreToolUse` hook that checks Bash, PowerShell and file-edit calls, and blocks the call when a rule matches. The agent is told which rule matched and why, and the block shows up in `bbx timeline` and the report.
 
 Default rules:
 
@@ -174,9 +198,10 @@ The guard is a seatbelt against accidents, not a security boundary. It reads the
 | State | Meaning |
 |---|---|
 | `VERIFIED` | Tests passed after the last source change. The tests passed. That doesn't mean the code is correct. |
+| `PARTIAL` | Same, but the last run was filtered (`--filter`, `-k`, `-t`): only some tests ran. |
 | `STALE` | Source changed after the last passing test run. |
 | `FAILED` | The last test run failed. |
-| `UNVERIFIED` | No test run recorded. |
+| `UNVERIFIED` | No test run recorded, the agent didn't report the result, or the last run executed fewer than `verification.min_tests` tests. |
 
 Only commands the agent runs through its own tools are visible. Tests you run in another terminal are not.
 

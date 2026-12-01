@@ -16,7 +16,7 @@ public static class Program
         if (args.Length > 0 && args[0] == "hook")
         {
             using var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-            return RunHook(args.Length > 1 ? args[1] : "", stdin, Environment.GetEnvironmentVariable("CLAUDE_PROJECT_DIR"), AgentArg(args));
+            return RunHook(args.Length > 1 ? args[1] : "", stdin, Environment.GetEnvironmentVariable("CLAUDE_PROJECT_DIR"), AgentArg(args), Stdout);
         }
         if (args.Length > 0 && args[0] == "guard")
         {
@@ -26,6 +26,9 @@ public static class Program
         Console.OutputEncoding = new UTF8Encoding(false);
         return BuildCommand().Parse(args).Invoke();
     }
+
+    /// <summary>Raw stdout, opened only when the Stop gate has something to say: touching Console.Out costs milliseconds on Linux.</summary>
+    private static TextWriter Stdout() => new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
 
     private static string AgentArg(string[] args)
     {
@@ -47,28 +50,65 @@ public static class Program
         }
     }
 
-    /// <summary>The recorder never brings the aircraft down: always exit 0, never write to stdout or stderr.</summary>
-    public static int RunHook(string eventName, TextReader stdin, string? projectDir, string agent = AgentAdapter.ClaudeCode)
+    /// <summary>BBX_GUARD=off turns off the Stop gate and the pre-flight guard, whatever config.json says.</summary>
+    public static bool GuardKilled() => string.Equals(Environment.GetEnvironmentVariable("BBX_GUARD"), "off", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The recorder never brings the aircraft down: always exit 0. Stdout stays empty, except for one case: on Stop, with the
+    /// opt-in Stop gate, a single JSON line that tells the agent to run the tests. Recording comes first; the gate decides after it,
+    /// in its own task, and any error or a blown 2 s budget means silence.
+    /// </summary>
+    public static int RunHook(string eventName, TextReader stdin, string? projectDir, string agent = AgentAdapter.ClaudeCode, Func<TextWriter>? stdout = null)
     {
         var now = DateTimeOffset.UtcNow;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var budget = TimeSpan.FromSeconds(2); // hard ceiling; a slow disk must not stall the agent
         try
         {
+            string? root = null;
+            var appended = new List<System.Text.Json.Nodes.JsonObject>();
             var work = Task.Run(() =>
             {
                 try
                 {
-                    HookRecorder.Record(eventName, stdin.ReadToEnd(), projectDir, Version, now, agent);
+                    root = HookRecorder.Record(eventName, stdin.ReadToEnd(), projectDir, Version, now, agent, appended);
                 }
                 catch (Exception ex)
                 {
-                    var root = (ex as RecorderException)?.Root ?? HookRecorder.FindRoot(projectDir) ?? HookRecorder.FindRoot(Environment.CurrentDirectory);
-                    if (root is not null)
+                    var r = (ex as RecorderException)?.Root ?? HookRecorder.FindRoot(projectDir) ?? HookRecorder.FindRoot(Environment.CurrentDirectory);
+                    if (r is not null)
                     {
-                        HookRecorder.LogError(root, ex.InnerException ?? ex, now);
+                        HookRecorder.LogError(r, ex.InnerException ?? ex, now);
                     }
                 }
             });
-            work.Wait(TimeSpan.FromSeconds(2)); // hard ceiling; a slow disk must not stall the agent
+            if (!work.Wait(budget) || stdout is null || root is null || GuardKilled()
+                || appended.LastOrDefault() is not { } stop || stop.Kind() != "AgentStopped")
+            {
+                return 0;
+            }
+            var remaining = budget - clock.Elapsed;
+            var gate = Task.Run(() =>
+            {
+                try
+                {
+                    var config = BlackboxConfig.Load(Path.Combine(root, HookRecorder.DirName, "config.json"));
+                    return StopGate.Run(root, stop.S("session") ?? "", config, Version, now, canBlock: agent != "copilot");
+                }
+                catch (Exception ex)
+                {
+                    HookRecorder.LogError(root, ex, now);
+                    return null;
+                }
+            });
+            if (remaining > TimeSpan.Zero && gate.Wait(remaining) && gate.Result is { Action: GateAction.Block, Reason: { } reason })
+            {
+                // Claude Code and Codex read {"decision":"block","reason":...}; Cursor's stop hook takes a follow-up message.
+                var json = agent == "cursor"
+                    ? new System.Text.Json.Nodes.JsonObject { ["followup_message"] = reason }
+                    : new System.Text.Json.Nodes.JsonObject { ["decision"] = "block", ["reason"] = reason };
+                stdout().WriteLine(json.ToJsonString());
+            }
         }
         catch
         {
@@ -114,6 +154,10 @@ public static class Program
     /// <returns>The block message, or null to allow the call.</returns>
     private static string? Check(TextReader stdin, string? projectDir, string agent)
     {
+        if (GuardKilled())
+        {
+            return null;
+        }
         var now = DateTimeOffset.UtcNow;
         string? root = null;
         try

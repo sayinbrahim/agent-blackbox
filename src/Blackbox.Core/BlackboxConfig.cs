@@ -19,6 +19,12 @@ public sealed class BlackboxConfig
     /// <summary>Changes to these paths don't make verification stale (docs). Config: "freshness": { "exclude": [...] }.</summary>
     public IReadOnlyList<string> NonSourcePaths { get; init; } = DefaultNonSourcePaths;
 
+    /// <summary>verification.min_tests: a passing run with fewer tests (when the count is known) is not evidence.</summary>
+    public int MinTests { get; init; } = 1;
+
+    /// <summary>verification.filtered_runs: "partial" (default) marks --filter/-k/-t runs PARTIAL; "full" counts them as full runs.</summary>
+    public string FilteredRuns { get; init; } = "partial";
+
     /// <summary>The raw "guard" section. Parsed by Guard.Rules, so a bad guard rule never stops the recorder.</summary>
     public JsonNode? Guard { get; init; }
 
@@ -48,7 +54,8 @@ public sealed class BlackboxConfig
           "redaction": { "enabled": true, "extra_patterns": [] },
           "commands": { "test": [], "build": [] },
           "freshness": { "exclude": ["*.md", "docs/**"] },
-          "guard": { "disable": [], "rules": [] }
+          "guard": { "stop_gate": "off", "stop_gate_on_unverified": false, "max_blocks_per_change": 2, "disable": [], "rules": [] },
+          "verification": { "min_tests": 1, "filtered_runs": "partial" }
         }
 
         """;
@@ -80,6 +87,8 @@ public sealed class BlackboxConfig
             BuildCommands = Strings(root["commands"]?["build"]) ?? [],
             NonSourcePaths = Strings(root["freshness"]?["exclude"]) ?? DefaultNonSourcePaths,
             Guard = root["guard"],
+            MinTests = root["verification"]?["min_tests"] is JsonValue mt && mt.TryGetValue<int>(out var n) && n >= 0 ? n : 1,
+            FilteredRuns = root["verification"]?["filtered_runs"] is JsonValue fr && fr.TryGetValue<string>(out var f) && f == "full" ? "full" : "partial",
         };
     }
 

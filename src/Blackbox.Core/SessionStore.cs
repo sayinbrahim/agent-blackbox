@@ -12,7 +12,8 @@ public sealed class SessionStore(string blackboxDir)
     public string SessionsDir { get; } = Path.Combine(blackboxDir, "sessions");
 
     /// <summary>Fills seq, prev, prompt_seq and hash inside the lock, then appends the record as one line.</summary>
-    public JsonObject Append(JsonObject record, DateTimeOffset now, TimeSpan? lockTimeout = null)
+    /// <param name="onAppended">Runs inside the lock after the line is written (the log path and the final record).</param>
+    public JsonObject Append(JsonObject record, DateTimeOffset now, TimeSpan? lockTimeout = null, Action<string, JsonObject>? onAppended = null)
     {
         Directory.CreateDirectory(SessionsDir);
         using var _ = AcquireLock(Path.Combine(blackboxDir, ".lock"), lockTimeout ?? TimeSpan.FromSeconds(1.5));
@@ -44,6 +45,7 @@ public sealed class SessionStore(string blackboxDir)
         record["hash"] = HashChain.Compute(record);
 
         File.AppendAllText(path, CanonicalJson.Serialize(record) + "\n", Utf8NoBom);
+        onAppended?.Invoke(path, record);
         return record;
     }
 

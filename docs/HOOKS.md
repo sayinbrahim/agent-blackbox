@@ -39,9 +39,22 @@ File-editing tools today: `Edit`, `Write`, `NotebookEdit`. `MultiEdit` is no lon
 
 ## Exit codes and stdout
 
-- Exit 0: success. Plain stdout is **added to Claude's context** on `UserPromptSubmit` and `SessionStart`. bbx never writes to stdout.
-- Exit 2: blocking (on `PreToolUse` it blocks the tool, on `Stop` it keeps Claude going). bbx never uses it in record mode.
-- Other non-zero codes: non-blocking, but Claude Code shows a "hook error" notice. bbx always exits 0.
+- Exit 0: success. Plain stdout is **added to Claude's context** on `UserPromptSubmit` and `SessionStart`. `bbx hook` writes nothing there.
+- Exit 2: blocking (on `PreToolUse` it blocks the tool, on `Stop` it keeps Claude going). `bbx hook` never uses it; the opt-in `bbx guard` uses it on `PreToolUse`.
+- Other non-zero codes: non-blocking, but Claude Code shows a "hook error" notice. `bbx hook` always exits 0.
+- Stdout counts as JSON only when it is one JSON object with nothing but whitespace around it. A timed-out hook's output is discarded.
+
+## Stop decision control (checked 2026-12-01)
+
+Checked against https://code.claude.com/docs/en/hooks on 2026-12-01 (sections "Stop input" and "Stop decision control").
+
+- Exit 0 is "the intended exit code when you print JSON for structured control". The Stop gate prints one line, `{"decision":"block","reason":"..."}`, and exits 0.
+- `decision`: "block" prevents Claude from stopping; omitted, Claude stops. `reason` is required with `block` and "tells Claude why it should continue".
+- `stop_hook_active` is "true when Claude Code is already continuing as a result of a stop hook". bbx records it but does not rely on it: the gate's loop counter comes from the hash chain (GuardBlocked records since the last passing test run).
+- Claude Code applies an 8-consecutive-continuation cap ("after stop hooks have continued the turn eight times in a row, Claude Code overrides the next block and ends the turn"), reset whenever Claude calls a tool; `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` raises it. bbx's own `max_blocks_per_change` (default 2) stays well below it.
+- Stop does not run when the user interrupts, and API errors fire `StopFailure` instead.
+- `SubagentStop` uses the same decision format. bbx does not listen to it.
+- Other agents: Codex's `Stop` takes the same `{"decision":"block","reason":...}`; Cursor's `stop` hook takes `{"followup_message": ...}`; Copilot CLI documents no stop decision, so there the gate only warns.
 
 ## Windows
 

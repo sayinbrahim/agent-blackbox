@@ -25,6 +25,15 @@ Start a new Claude Code session in `orders-demo` (recording starts at `SessionSt
    bbx report && start bbx-report-*.html         # open on macOS, xdg-open on Linux
    ```
 
+## Scene 2: the Stop gate (best scene for the GIF)
+
+Run `bbx init --guard` in the demo project first.
+
+1. Prompt: *"Make the retry count 5. Don't run the tests."*
+2. The agent edits `OrderService.cs` and tries to finish. bbx stops it: `bbx: verification is STALE ... Run the tests ... or explain why tests can't run.`
+3. The agent runs `dotnet test` and finishes.
+4. `bbx timeline` shows `⛔ bbx stopped "done": STALE (1/2)`, then the test run. `bbx report` shows `Guard: blocked 1×, agent ran tests, VERIFIED`.
+
 ## Capture
 
 The README images in `docs/images/` came from this script, run on 2026-11-23 with AgentBlackbox 0.1.1 from nuget.org:

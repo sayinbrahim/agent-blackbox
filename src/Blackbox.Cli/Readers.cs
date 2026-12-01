@@ -61,6 +61,10 @@ public static class Readers
         {
             o.WriteLine(c.Amber("⚠ " + a.Freshness.Message));
         }
+        if (a.GuardSummary is { } guard)
+        {
+            o.WriteLine($"Guard: {guard}");
+        }
         foreach (var g in a.Groups)
         {
             o.WriteLine();
@@ -71,7 +75,7 @@ public static class Readers
             {
                 var failed = r.Event() == "PostToolUseFailure" || r.Kind() == "ToolBlocked";
                 var system = r.Kind() is "SessionStarted" or "SessionEnded" or "AgentStopped" || r.IsNotification();
-                var mark = failed ? c.Red("✖") : system ? c.Dim("·") : c.Green("✔");
+                var mark = r.Kind() == "GuardBlocked" ? c.Red("⛔") : r.Kind() is "GuardGaveUp" or "GuardWarned" ? c.Amber("⚠") : failed ? c.Red("✖") : system ? c.Dim("·") : c.Green("✔");
                 var text = SessionAnalysis.Describe(r);
                 o.WriteLine($"  {c.Dim(SessionAnalysis.Clock(r))} {mark} {(failed ? c.Red(text) : system ? c.Dim(text) : text)}");
             }

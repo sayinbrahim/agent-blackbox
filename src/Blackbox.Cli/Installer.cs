@@ -36,7 +36,8 @@ public static partial class Installer
         var blackbox = Path.Combine(root, HookRecorder.DirName);
         Directory.CreateDirectory(Path.Combine(blackbox, "sessions"));
         WriteIfMissing(Path.Combine(blackbox, "config.json"), BlackboxConfig.DefaultJson, log);
-        WriteIfMissing(Path.Combine(blackbox, ".gitignore"), "errors.log\n.lock\n", log);
+        WriteIfMissing(Path.Combine(blackbox, ".gitignore"), "errors.log\n.lock\nstate/\n", log);
+        EnsureLine(Path.Combine(blackbox, ".gitignore"), "state/"); // the Stop gate's cache (0.4+); older installs lack the line
 
         var settingsPath = ConfigPath(root, agent, local);
         string prefix;
@@ -93,6 +94,15 @@ public static partial class Installer
                 guardAdded += guard ? AddGroup(hooks, "PreToolUse", GuardMatcher, guardCommand, guard: true) : 0;
                 break;
         }
+        var configPath = Path.Combine(blackbox, "config.json");
+        if (guard)
+        {
+            EnableStopGate(configPath, log);
+        }
+        else if (GateSettings.From(BlackboxConfig.Load(configPath)).Mode == "off")
+        {
+            log.Add("Tip: run \"bbx init --guard\" to stop the agent from finishing on stale evidence.");
+        }
         if (guardAdded > 0)
         {
             log.Add("Guard on: force pushes, deleted migrations and edits to recordings are blocked. Add rules under \"guard\" in .blackbox/config.json.");
@@ -124,6 +134,21 @@ public static partial class Installer
             _ => "Recording starts with the next Claude Code session in this project.",
         });
         return log;
+    }
+
+    /// <summary>Sets guard.stop_gate to "block" unless the user already chose warn or block. Merges; other fields stay.</summary>
+    private static void EnableStopGate(string configPath, List<string> log)
+    {
+        var config = LoadSettings(configPath);
+        var guard = config["guard"] as JsonObject ?? new JsonObject();
+        config["guard"] = guard;
+        if (guard["stop_gate"] is JsonValue v && v.TryGetValue<string>(out var mode) && mode is "warn" or "block")
+        {
+            return;
+        }
+        guard["stop_gate"] = "block";
+        Save(configPath, config, log);
+        log.Add("Stop gate on: the agent can't finish while the recorded test evidence is STALE or FAILED (guard.stop_gate in .blackbox/config.json).");
     }
 
     /// <summary>Claude Code / Codex shape: event -> [{ matcher?, hooks: [{ type, command, timeout }] }]. Returns 1 if added.</summary>
@@ -300,15 +325,23 @@ public static partial class Installer
 
     private static void EnsureGitignoreLine(string root, string line, List<string> log)
     {
-        var path = Path.Combine(root, ".gitignore");
+        if (EnsureLine(Path.Combine(root, ".gitignore"), line))
+        {
+            log.Add($"Added {line} to .gitignore.");
+        }
+    }
+
+    /// <returns>True when the line was added.</returns>
+    private static bool EnsureLine(string path, string line)
+    {
         var existing = File.Exists(path) ? File.ReadAllLines(path) : [];
         if (existing.Any(l => l.Trim() == line))
         {
-            return;
+            return false;
         }
         var prefix = existing.Length > 0 && !File.ReadAllText(path).EndsWith('\n') ? "\n" : "";
         File.AppendAllText(path, prefix + line + "\n");
-        log.Add($"Added {line} to .gitignore.");
+        return true;
     }
 
     private static bool OnPath() =>

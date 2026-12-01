@@ -21,7 +21,7 @@ public static class HookRecorder
     }
 
     /// <summary>Records one hook payload. Returns the project root it wrote to, or null when the project has no .blackbox/. Throws on errors; the caller must swallow them.</summary>
-    public static string? Record(string eventArg, string stdinJson, string? projectDir, string bbxVersion, DateTimeOffset now, string agent = AgentAdapter.ClaudeCode)
+    public static string? Record(string eventArg, string stdinJson, string? projectDir, string bbxVersion, DateTimeOffset now, string agent = AgentAdapter.ClaudeCode, List<JsonObject>? appended = null)
     {
         var raw = JsonNode.Parse(stdinJson) as JsonObject ?? throw new InvalidDataException("hook input is not a JSON object");
         var inputs = AgentAdapter.Normalize(agent, raw, eventArg);
@@ -35,10 +35,10 @@ public static class HookRecorder
             var blackbox = Path.Combine(root, DirName);
             var config = BlackboxConfig.Load(Path.Combine(blackbox, "config.json"));
             var builder = new RecordBuilder(root, config, bbxVersion);
-            var store = new SessionStore(blackbox);
             foreach (var input in inputs)
             {
-                store.Append(builder.Build(input, eventArg, now), now);
+                var record = Append(blackbox, builder.Build(input, eventArg, now), now, config);
+                appended?.Add(record);
             }
             return root;
         }
@@ -47,6 +47,21 @@ public static class HookRecorder
             throw new RecorderException(root, ex);
         }
     }
+
+    /// <summary>Appends a record and steps the Stop gate's state cache. A cache failure is logged; the record stands.</summary>
+    public static JsonObject Append(string blackboxDir, JsonObject record, DateTimeOffset now, BlackboxConfig config) =>
+        // With the gate off nothing reads the cache, so the hot path does no extra I/O; a later Stop with the gate on rebuilds it.
+        new SessionStore(blackboxDir).Append(record, now, onAppended: GateSettings.From(config).Mode == "off" ? null : (path, r) =>
+        {
+            try
+            {
+                GateState.Update(blackboxDir, path, r, config);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+            {
+                LogError(Path.GetDirectoryName(blackboxDir)!, ex, now);
+            }
+        });
 
     public static void LogError(string root, Exception ex, DateTimeOffset now)
     {
