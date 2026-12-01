@@ -463,7 +463,7 @@ public class StopGateEndToEndTests
     private static string Hook(TempProject p, string fixture)
     {
         using var stdout = new StringWriter();
-        Assert.Equal(0, Program.RunHook("", new StringReader(Fixtures.Load(fixture, p.Root)), p.Root, stdout: stdout));
+        Assert.Equal(0, Program.RunHook("", new StringReader(Fixtures.Load(fixture, p.Root)), p.Root, stdout: () => stdout));
         return stdout.ToString();
     }
 

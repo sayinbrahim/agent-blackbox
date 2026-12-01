@@ -16,7 +16,7 @@ public static class Program
         if (args.Length > 0 && args[0] == "hook")
         {
             using var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-            return RunHook(args.Length > 1 ? args[1] : "", stdin, Environment.GetEnvironmentVariable("CLAUDE_PROJECT_DIR"), AgentArg(args), Console.Out);
+            return RunHook(args.Length > 1 ? args[1] : "", stdin, Environment.GetEnvironmentVariable("CLAUDE_PROJECT_DIR"), AgentArg(args), Stdout);
         }
         if (args.Length > 0 && args[0] == "guard")
         {
@@ -26,6 +26,9 @@ public static class Program
         Console.OutputEncoding = new UTF8Encoding(false);
         return BuildCommand().Parse(args).Invoke();
     }
+
+    /// <summary>Raw stdout, opened only when the Stop gate has something to say: touching Console.Out costs milliseconds on Linux.</summary>
+    private static TextWriter Stdout() => new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
 
     private static string AgentArg(string[] args)
     {
@@ -55,7 +58,7 @@ public static class Program
     /// opt-in Stop gate, a single JSON line that tells the agent to run the tests. Recording comes first; the gate decides after it,
     /// in its own task, and any error or a blown 2 s budget means silence.
     /// </summary>
-    public static int RunHook(string eventName, TextReader stdin, string? projectDir, string agent = AgentAdapter.ClaudeCode, TextWriter? stdout = null)
+    public static int RunHook(string eventName, TextReader stdin, string? projectDir, string agent = AgentAdapter.ClaudeCode, Func<TextWriter>? stdout = null)
     {
         var now = DateTimeOffset.UtcNow;
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -104,7 +107,7 @@ public static class Program
                 var json = agent == "cursor"
                     ? new System.Text.Json.Nodes.JsonObject { ["followup_message"] = reason }
                     : new System.Text.Json.Nodes.JsonObject { ["decision"] = "block", ["reason"] = reason };
-                stdout.WriteLine(json.ToJsonString());
+                stdout().WriteLine(json.ToJsonString());
             }
         }
         catch
