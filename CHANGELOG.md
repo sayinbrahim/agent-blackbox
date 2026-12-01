@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- Stop gate: with `guard.stop_gate: "block"` (`bbx init --guard`), a `Stop` whose recorded evidence is STALE or FAILED makes `bbx hook` print `{"decision":"block","reason":"..."}` (exit 0) so the agent runs the tests or explains why not. Off by default; `warn` mode records `GuardWarned` only; `max_blocks_per_change` (default 2) lets the agent through after N blocks since the last passing run (`GuardGaveUp`); `BBX_GUARD=off` turns all guarding off. Fail-open: any error means empty stdout. Blocks show in `timeline` (⛔) and in reports (`Guard: blocked 1×, agent ran tests, VERIFIED`).
+- `.blackbox/state/<session>.json`: a cache of the verification state for the gate, updated on each append and rebuilt from the log when it doesn't match. `bbx init` adds `state/` to `.blackbox/.gitignore`.
+- Verification state `PARTIAL` for filtered test runs (`--filter`, `-k`, `-t`, `--testNamePattern`); `verification.filtered_runs: "full"` counts them as full runs.
+
+### Changed
+- A passing test run that executed fewer than `verification.min_tests` tests (default 1), including "No test matches the given testcase filter", is no longer counted as verification.
+- The golden rule now reads: the recorder never brings the aircraft down; the guard is opt-in, fail-open, and only speaks on Stop.
 - Releases attach the VS Code extension (`agent-blackbox-<version>.vsix`) and publish it to the VS Code Marketplace and Open VSX when their tokens are configured.
 
 ## [0.3.0] - 2026-11-26

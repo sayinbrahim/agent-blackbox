@@ -16,7 +16,11 @@ Claude Code hook --stdin JSON--> bbx hook <event> --append + hash chain--> .blac
 
 ## The golden rule
 
-The recorder never brings the aircraft down. `bbx hook` always exits 0 and never writes to stdout. Errors go to `.blackbox/errors.log`.
+The recorder never brings the aircraft down. The guard is opt-in, fail-open, and only speaks on Stop.
+
+`bbx hook` always exits 0. Its stdout is empty for every event, with one exception: with the Stop gate on (`guard.stop_gate` is `block`), a `Stop` whose recorded evidence is STALE or FAILED prints one JSON line, `{"decision":"block","reason":"..."}`. The event is recorded first; the gate decides afterwards in its own task. Any exception, an unreadable config or log, or a blown 2 second budget means empty stdout, and the error goes to `.blackbox/errors.log`. `BBX_GUARD=off` turns the gate off whatever the config says.
+
+The gate does not run tests. It reads the evidence from `.blackbox/state/<session>.json`, a cache of the verification state that each append updates inside the store lock. The cache is not evidence and is outside the chain: when it is missing, unreadable, or does not end at the log's last record (`seq` and `hash`), it is rebuilt from the log. A loop counter per change period (GuardBlocked records since the last passing test run) lets the agent through after `max_blocks_per_change` blocks.
 
 The opt-in guard (`bbx guard`) is the only command that can stop a tool call: exit code 2 with the reason on stderr. It is a separate hook, so the recorder's behaviour does not change. It fails open: bad input, a bad rule, or a check slower than 2 seconds allows the call. A block is recorded as a `ToolBlocked` record (event `GuardBlocked`).
 
@@ -27,6 +31,8 @@ The opt-in guard (`bbx guard`) is the only command that can stop a tool call: ex
 ## Record format
 
 One JSON object per line, written in canonical form. Fields: `v`, `seq`, `ts`, `session`, `event` (raw hook name), `kind` (semantic type, omitted for `PreToolUse` and tools without one), `actor` (`agent`, `human`, `system`), `tool`, `prompt_seq`, `data`, `raw_extra` (unknown payload fields, for forward compatibility), `prev`, `hash`.
+
+Record kinds written by bbx itself, not by a hook payload: `ToolBlocked` (event `GuardBlocked`, the pre-flight guard stopped a tool call), and `GuardBlocked`, `GuardWarned` and `GuardGaveUp` (event `StopGate`, actor `system`; data `state`, `reason`, `max_blocks`, plus `block_no` or `blocks`). They don't move `prompt_seq`, aren't prompts or file changes, and don't change freshness; a passing test run resets the gate's counter.
 
 `prompt_seq` points to the latest user prompt. Background task notifications (Claude Code sends them as `UserPromptSubmit` wrapped in `<task-notification>`) are recorded as `TaskNotification` and keep the current `prompt_seq`; a `SessionStart` inside a session (resume, compact, clear) has none. Readers derive attribution from record order with the same rules, so logs written before 0.1.2, where notifications moved `prompt_seq`, read correctly without touching the chain. Reports number prompts 1, 2, 3 in session order; `seq` stays the record's position in the chain.
 
