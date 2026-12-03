@@ -11,7 +11,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
 
-`bbx` records what Claude Code does in your repository into a hash-chained log you can verify. When something breaks, it writes the incident report. It can also tell you, line by line, whether code came from the agent, from which session and from which prompt.
+**Requirement-to-test traceability for AI-written code.** If the evidence is stale, your pull request knows.
+
+`bbx` records what your coding agent does in the repository into a hash-chained log you can verify: every prompt, edit and test run. From that record it can stop the agent from finishing on stale test evidence, check a pull request against requirement IDs and fresh tests, build a requirements traceability matrix, and tell you, line by line, which code came from the agent and from which prompt.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/sayinbrahim/agent-blackbox/main/docs/images/report.png" alt="bbx flight report: a two-prompt Claude Code session marked STALE, with a failed test command and files edited several times" width="820">
@@ -115,6 +117,12 @@ What the rules show, and what they don't:
 
 ### CI and pull requests
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sayinbrahim/agent-blackbox/main/docs/images/pr-comment.png" alt="The bbx flight-report comment on a pull request: check passed, two sessions with requirement IDs HLR-7 and ORD-12, both VERIFIED, one guard block, and the requirements traceability matrix" width="820">
+  <br>
+  <sub>The comment the action keeps on a pull request, here for the demo project's retry change.</sub>
+</p>
+
 The GitHub Action runs `bbx check` on what a pull request changes and keeps one flight-report comment on the PR up to date: pass or fail, the sessions behind the change with their requirement IDs, verification and guard blocks, the rule results, and the RTM in a fold-out. The same report goes to the job summary, and the Markdown, JSON, RTM and (where raw logs exist) HTML reports are uploaded as an artifact.
 
 ```yaml
@@ -199,6 +207,12 @@ The extension in [vscode/](vscode/) puts an amber bar in the gutter next to ever
 
 ### Guard: the Stop gate
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sayinbrahim/agent-blackbox/main/docs/images/guard-report.png" alt="bbx flight report for a session where bbx stopped the agent once: STALE (1/2), then the agent ran dotnet test and the session ended VERIFIED" width="820">
+  <br>
+  <sub>A real Claude Code session: asked to change the retry count, the agent tried to finish; bbx stopped it, it ran the tests, VERIFIED.</sub>
+</p>
+
 `bbx init --guard` sets `guard.stop_gate` to `block`. When the agent says it is done but the recorded evidence is STALE (source changed after the last passing test run) or FAILED, bbx keeps it going with a short reason:
 
 ```
@@ -262,6 +276,21 @@ The guard is a seatbelt against accidents, not a security boundary. It reads the
 
 Only commands the agent runs through its own tools are visible. Tests you run in another terminal are not.
 
+## How it compares
+
+Several tools record or gate what coding agents do. Each takes a different job, and several do theirs better than bbx would; they can run side by side.
+
+| Tool | What it focuses on | Where it is stronger |
+|---|---|---|
+| [Git AI](https://github.com/git-ai-project/git-ai) | Line-level AI authorship, stored in git notes, with `git ai blame` and stats. | Supports far more agents (Claude Code, Codex, Cursor, Copilot, OpenCode and many more, including background agents) and preserves attribution through squash and rebase merges. |
+| [agentdiff](https://github.com/codeprakhar25/agentdiff) | Line-level attribution with policy checks (AI share, required attribution) and PR comments. | Signs each attribution with ed25519, writes Agent Trace v0.1, and supports seven agents. |
+| [whogitit](https://docs.rs/crate/whogitit/latest) | Line-level attribution for Claude Code in git notes, including which AI lines people changed later, with prompts in PR comments. | Tracks AI lines a human modified afterwards (three-way diff) and has retention and audit features. |
+| [doneguard](https://github.com/abranchesia/doneguard) | A Stop hook that runs your type checker, linter and related tests before the agent may finish. | It actually runs the checks, can start databases for them, and flags shortcuts such as `test.skip` or deleted tests. |
+| [TDD Guard](https://github.com/nizos/tdd-guard) / [Probity](https://github.com/nizos/probity) | Enforces test-first development: blocks edits that skip the failing test. | Judges how the code was written, not just whether tests ran. |
+| **bbx** | Evidence: what the agent ran and changed, in a hash-chained log, and whether the test evidence is still fresh. Requirement IDs from prompts, branches and commits, a traceability matrix, and a PR check built on both. | Requirement-to-test traceability and freshness. It doesn't run your tests at stop; it checks the evidence. Signing is not there yet (only chain heads anchored in commits), and only Claude Code is tested end to end. |
+
+bbx records evidence; attribution tools like Git AI record authorship. Both speak Agent Trace, so they can be used together.
+
 ## How it works
 
 ```mermaid
@@ -306,9 +335,14 @@ The same build without AOT takes 181 ms on the Windows desktop. macOS runners ar
 
 ## Roadmap
 
-v0.2 brings `bbx check`, its GitHub Action and chain-head anchoring in commit trailers (all described above).
+Released: chain-head anchoring in commit trailers (0.2), the pre-flight guard, the VS Code extension and experimental Codex, Cursor and Copilot CLI adapters (0.3), and in 0.4 the Stop gate, the rule-based `bbx check` with evidence summaries, `bbx rtm`, Agent Trace export and the PR flight-report action.
 
-v0.3 is about prevention and reach: the pre-flight guard, the VS Code extension and experimental adapters for Codex CLI, Cursor and Copilot CLI (all described above).
+Next:
+
+- Session memory: a short, framed summary of the session's evidence given to the agent at session start ([design notes](docs/design/session-memory.md)).
+- Signed and anchored evidence summaries, so CI can tell a forged summary from a real one.
+- Storing summaries in git notes as an alternative to committed files.
+- Running the Codex, Cursor and Copilot adapters against real sessions, and the VS Code extension on the Marketplace.
 
 ## Build from source
 
