@@ -106,7 +106,7 @@ runs:
         PR_HEAD: ${{ github.event.pull_request.head.sha }}
         NO_COLOR: "1"
       run: |
-        set -uo pipefail
+        set +e -uo pipefail # GitHub runs bash with -e; a failing check must not stop the report (Result decides)
         "$BBX" --version
         out="$RUNNER_TEMP/bbx-report"; rm -rf "$out"; mkdir -p "$out"
         base="${INPUT_BASE:-$PR_BASE}"
