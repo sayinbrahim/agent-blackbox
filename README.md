@@ -256,7 +256,7 @@ The same build without AOT takes 181 ms on the Windows desktop. macOS runners ar
 
 ## It recorded its own creation
 
-`bbx` was installed in this repository as soon as recording worked (Milestone 1), and everything after that is in [.blackbox/](.blackbox/). The first recorded session covers the rest of Milestone 1 and Milestone 2: 8 prompts, 140 tool calls, 25 files changed, 297 chained records. Its [flight report](docs/flight-reports/c30ed484.md) ([HTML](docs/flight-reports/c30ed484.html)) shows a STALE warning: the last source change came after the last test run. [`investigate-c6d0b85.md`](docs/flight-reports/investigate-c6d0b85.md) traces a real commit. Two files match recorded edits exactly. The third matches none, because it was edited with `sed` rather than through the agent's edit tool.
+`bbx` was installed in this repository as soon as recording worked (Milestone 1), and everything after that was recorded. Since 0.4 the raw logs stay on the maintainer's machine, like on any new install, and the repository keeps prompt-free evidence summaries in [.blackbox/summaries/](.blackbox/summaries/); the earlier raw logs are in the git history. The first recorded session covers the rest of Milestone 1 and Milestone 2: 8 prompts, 140 tool calls, 25 files changed, 297 chained records. Its [flight report](docs/flight-reports/c30ed484.md) ([HTML](docs/flight-reports/c30ed484.html)) shows a STALE warning: the last source change came after the last test run. [`investigate-c6d0b85.md`](docs/flight-reports/investigate-c6d0b85.md) traces a real commit. Two files match recorded edits exactly. The third matches none, because it was edited with `sed` rather than through the agent's edit tool.
 
 ## Roadmap
 
