@@ -285,7 +285,6 @@ public static class Readers
 
     private static string CheckMarkdown(CheckReport r)
     {
-        static string Cell(string? s) => (s ?? "").Replace("|", "\\|").Replace("\n", " ");
         var sb = new StringBuilder();
         var failed = r.Findings.Where(f => f.Level == "fail").Select(f => f.Rule).Distinct().ToList();
         sb.AppendLine(r.Passed ? "### ✔ bbx check passed" : $"### ✖ bbx check failed ({string.Join(", ", failed)})").AppendLine();
@@ -299,13 +298,24 @@ public static class Readers
             foreach (var s in r.Sessions)
             {
                 var ids = (s["requirement_ids"] as System.Text.Json.Nodes.JsonArray ?? []).Select(n => n!.GetValue<string>());
-                sb.AppendLine($"| `{Short(s.S("session"))}` | {s.I("prompts")} | {Cell(string.Join(", ", ids))} | {s.S("verification")} | {s.O("guard").I("blocks") ?? 0} |");
+                sb.AppendLine($"| {MarkdownEscape.Code(Short(s.S("session")))} | {s.I("prompts")} | {MarkdownEscape.Text(string.Join(", ", ids))} | {MarkdownEscape.Text(s.S("verification"))} | {s.O("guard").I("blocks") ?? 0} |");
             }
             sb.AppendLine();
         }
-        foreach (var f in r.Findings)
+        // Repo content (paths, IDs) goes through MarkdownEscape: this text lands in a PR comment. At most 10 findings per rule.
+        foreach (var rule in r.Findings.GroupBy(f => f.Rule))
         {
-            sb.AppendLine($"- {(f.Level == "fail" ? "✖ **fail**" : "⚠ warn")} · `{f.Rule}`: {Cell(f.Message)}");
+            foreach (var f in rule.Take(10))
+            {
+                var text = f.File is not null && f.Message.StartsWith(f.File + ": ", StringComparison.Ordinal)
+                    ? MarkdownEscape.Code(f.File) + ": " + MarkdownEscape.Text(f.Message[(f.File.Length + 2)..])
+                    : MarkdownEscape.Text(f.Message);
+                sb.AppendLine($"- {(f.Level == "fail" ? "✖ **fail**" : "⚠ warn")} · `{rule.Key}`: {text}");
+            }
+            if (rule.Count() > 10)
+            {
+                sb.AppendLine($"- … +{rule.Count() - 10} more `{rule.Key}` findings");
+            }
         }
         if (r.Findings.Count > 0)
         {

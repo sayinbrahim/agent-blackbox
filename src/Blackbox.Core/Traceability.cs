@@ -39,7 +39,7 @@ public static class Rtm
         return new(options.Base, options.Head, rows, unlinked);
     }
 
-    /// <summary>The latest passing test run of the linked sessions, e.g. "`dotnet test` 42 passed @ 15:52", or "—".</summary>
+    /// <summary>The latest passing test run of the linked sessions, e.g. "dotnet test: 42 passed (15:52)", or "—".</summary>
     private static string Evidence(IEnumerable<JsonObject> sessions)
     {
         var last = sessions.SelectMany(s => (s["tests"] as JsonArray ?? []).OfType<JsonObject>())
@@ -51,18 +51,18 @@ public static class Rtm
             return "—";
         }
         var passed = last.O("counts").I("p") is { } p ? $" {p} passed" : " passed";
-        var time = DateTimeOffset.TryParse(last.S("ts"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ts) ? ts.UtcDateTime.ToString(" @ HH:mm", CultureInfo.InvariantCulture) : "";
-        return $"`{last.S("command")}`{passed}{time}";
+        var time = DateTimeOffset.TryParse(last.S("ts"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ts) ? ts.UtcDateTime.ToString(" (HH:mm)", CultureInfo.InvariantCulture) : "";
+        return $"{last.S("command")}:{passed}{time}"; // plain text: Markdown output escapes it, CSV quotes it
     }
 
     public static string Markdown(RtmReport r)
     {
-        static string Cell(string s) => s.Replace("|", "\\|").Replace("\n", " ");
         static string Short(string s) => s.Length > 8 ? s[..8] : s;
+        static string Files(IEnumerable<string> files) => string.Join(", ", files.Select(MarkdownEscape.Code));
         var sb = new StringBuilder();
         sb.AppendLine("## Requirements traceability").AppendLine();
         sb.AppendLine($"> {Note}").AppendLine();
-        sb.AppendLine(r.Base is null ? "Scope: every recorded session." : $"Scope: changes from `{r.Base}` to `{r.Head}`.").AppendLine();
+        sb.AppendLine(r.Base is null ? "Scope: every recorded session." : $"Scope: changes from {MarkdownEscape.Code(r.Base)} to {MarkdownEscape.Code(r.Head)}.").AppendLine();
         if (r.Rows.Count == 0)
         {
             sb.AppendLine("No requirement IDs found in the prompts, branches or commits behind these changes.").AppendLine();
@@ -72,7 +72,7 @@ public static class Rtm
             sb.AppendLine("| Requirement | Sessions | Files changed | Test evidence | Status | Commits |").AppendLine("|---|---|---|---|---|---|");
             foreach (var row in r.Rows)
             {
-                sb.AppendLine($"| {Cell(row.Requirement)} | {string.Join(", ", row.Sessions.Select(Short))} | {Cell(string.Join(", ", row.Files))} | {Cell(row.TestEvidence)} | {row.Status} | {(row.Commits.Count == 0 ? "—" : string.Join(", ", row.Commits))} |");
+                sb.AppendLine($"| {MarkdownEscape.Text(row.Requirement)} | {string.Join(", ", row.Sessions.Select(s => MarkdownEscape.Code(Short(s))))} | {Files(row.Files)} | {MarkdownEscape.Text(row.TestEvidence)} | {row.Status} | {(row.Commits.Count == 0 ? "—" : string.Join(", ", row.Commits.Select(MarkdownEscape.Code)))} |");
             }
             sb.AppendLine();
         }
@@ -81,7 +81,7 @@ public static class Rtm
             sb.AppendLine("### AI changes without a requirement").AppendLine();
             foreach (var u in r.Unlinked)
             {
-                sb.AppendLine($"- {Cell(u.File)} ({string.Join(", ", u.Sessions.Select(Short))})");
+                sb.AppendLine($"- {MarkdownEscape.Code(u.File)} ({string.Join(", ", u.Sessions.Select(s => MarkdownEscape.Code(Short(s))))})");
             }
         }
         return sb.ToString();

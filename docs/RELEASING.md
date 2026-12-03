@@ -36,6 +36,14 @@ Without these secrets the extension is still attached to every GitHub Release; t
 
 A published extension version can't be uploaded again, but it can be unpublished.
 
+## GitHub Marketplace (the action)
+
+The action can be listed on the GitHub Marketplace from a release. GitHub's requirements: the repository is public, has a single `action.yml` at its root with `name`, `description` and `branding`, and the name is unique on the Marketplace. Steps for the maintainer:
+
+1. Accept the GitHub Marketplace Developer Agreement (asked the first time).
+2. Open the release on GitHub, **Edit**, tick **Publish this Action to the GitHub Marketplace**, pick a primary category (e.g. *Code quality*), and save. GitHub checks the name there; if `agent-blackbox check` is taken, change `name` in `action.yml` in a release PR.
+3. After the `vX.Y.Z` tag, move the major-minor tag (`v0.4`) to the same commit so `uses: sayinbrahim/agent-blackbox@v0.4` gets the release: `git tag -f v0.4 vX.Y.Z^{} && git push -f origin v0.4`. This is the one tag that moves on purpose, and only the maintainer moves it.
+
 ## Cutting a release
 
 1. Move the `[Unreleased]` entries in `CHANGELOG.md` to a new `## [x.y.z] - YYYY-MM-DD` section.

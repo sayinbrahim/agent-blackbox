@@ -42,7 +42,7 @@ public class RtmTests
         Assert.Equal(["sess-aaaa", "sess-bbbb"], ord.Sessions);
         Assert.Equal(["src/Orders/OrderService.cs", "src/Orders/Retry.cs"], ord.Files);
         Assert.Equal("VERIFIED", ord.Status);
-        Assert.StartsWith("`dotnet test` 5 passed @", ord.TestEvidence);
+        Assert.StartsWith("dotnet test: 5 passed (", ord.TestEvidence);
         Assert.Single(ord.Commits);
 
         var hlr = r.Rows.Single(x => x.Requirement == "HLR-012");
@@ -76,6 +76,19 @@ public class RtmTests
         var text = Encoding.UTF8.GetString(bytes[3..]);
         Assert.StartsWith("Requirement,Sessions,Files changed,Test evidence,Status,Commits\r\n", text);
         Assert.Contains("ÇAĞ-1,s1,\"src/a,b.cs; src/\"\"q\"\".cs\",`dotnet test` 1 passed @ 10:00,VERIFIED,\r\n", text);
+    }
+
+    [Fact]
+    public void Markdown_EscapesRepoContent()
+    {
+        var report = new RtmReport(null, "HEAD",
+            [new RtmRow("<b>X-1</b>", ["s1"], ["![p](https://evil.example/x.png)"], "rm `id`: 1 passed @ 10:00 @team", "VERIFIED", [])],
+            [new RtmUnlinked("a|b.cs", ["s2"])]);
+        var md = Rtm.Markdown(report);
+        Assert.DoesNotContain("<b>", md);
+        Assert.Contains("`![p](https://evil.example/x.png)`", md); // inside a code span it can't render
+        Assert.Contains("@​team", md);
+        Assert.Contains("`a\\|b.cs`", md);
     }
 
     [Fact]
