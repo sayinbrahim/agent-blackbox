@@ -135,7 +135,14 @@ public class InstallerTests
         Installer.Install(p.Root, false, false, null);
 
         Assert.True(File.Exists(p.Path(".blackbox", "config.json")));
-        Assert.Equal("errors.log\n.lock\nstate/\n", File.ReadAllText(p.Path(".blackbox", ".gitignore")));
+        Assert.Equal("errors.log\n.lock\nstate/\nsessions/\n", File.ReadAllText(p.Path(".blackbox", ".gitignore"))); // new installs keep raw logs local
+
+        // an existing install (config.json already there) keeps committing its raw logs
+        using var old = new TempProject();
+        Directory.CreateDirectory(old.Path(".blackbox"));
+        File.WriteAllText(old.Path(".blackbox", "config.json"), "{}");
+        Installer.Install(old.Root, local: false, makePrivate: false, processPath: null);
+        Assert.Equal("errors.log\n.lock\nstate/\n", File.ReadAllText(old.Path(".blackbox", ".gitignore")));
         var hooks = Settings(p)["hooks"]!.AsObject();
         Assert.Equal(Installer.Events, hooks.Select(h => h.Key));
         Assert.Equal("bbx hook PostToolUse", hooks["PostToolUse"]![0]!["hooks"]![0]!["command"]!.GetValue<string>());

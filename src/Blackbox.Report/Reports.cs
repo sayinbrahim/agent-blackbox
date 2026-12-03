@@ -97,7 +97,8 @@ public static class HtmlReport
                 {
                     text = text[..2000] + "…";
                 }
-                sb.Append($"<div class=\"ph\">PROMPT #{g.Number}<span>{SessionAnalysis.Clock(p)} · {g.Actions.Count(r => r.IsToolResult())} tool calls</span></div><div class=\"pt\">{E(text)}</div>");
+                var ids = SessionAnalysis.RequirementIds(p, a.Config);
+                sb.Append($"<div class=\"ph\">PROMPT #{g.Number}{(ids.Count > 0 ? " [" + E(string.Join(", ", ids)) + "]" : "")}<span>{SessionAnalysis.Clock(p)} · {g.Actions.Count(r => r.IsToolResult())} tool calls</span></div><div class=\"pt\">{E(text)}</div>");
             }
             else
             {
@@ -194,7 +195,7 @@ public static class MarkdownReport
         foreach (var g in a.Groups)
         {
             sb.AppendLine(g.Prompt is { } p
-                ? $"**#{g.Number} · {SessionAnalysis.Clock(p)}** {SessionAnalysis.OneLine(SessionAnalysis.Describe(p), 200)}"
+                ? $"**#{g.Number} · {SessionAnalysis.Clock(p)}**{(SessionAnalysis.RequirementIds(p, a.Config) is { Count: > 0 } ids ? $" [{string.Join(", ", ids)}]" : "")} {SessionAnalysis.OneLine(SessionAnalysis.Describe(p), 200)}"
                 : g.Resumed ? "**Session resumed**" : "**Before first prompt**").AppendLine();
             foreach (var r in g.Actions.Where(r => !Fmt.IsSystem(r)))
             {

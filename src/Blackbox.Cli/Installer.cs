@@ -35,8 +35,10 @@ public static partial class Installer
         var log = new List<string>();
         var blackbox = Path.Combine(root, HookRecorder.DirName);
         Directory.CreateDirectory(Path.Combine(blackbox, "sessions"));
+        var fresh = !File.Exists(Path.Combine(blackbox, "config.json"));
         WriteIfMissing(Path.Combine(blackbox, "config.json"), BlackboxConfig.DefaultJson, log);
-        WriteIfMissing(Path.Combine(blackbox, ".gitignore"), "errors.log\n.lock\nstate/\n", log);
+        // New installs (0.4+) keep raw logs local and commit only prompt-free summaries; existing installs keep what they had.
+        WriteIfMissing(Path.Combine(blackbox, ".gitignore"), fresh ? "errors.log\n.lock\nstate/\nsessions/\n" : "errors.log\n.lock\nstate/\n", log);
         EnsureLine(Path.Combine(blackbox, ".gitignore"), "state/"); // the Stop gate's cache (0.4+); older installs lack the line
 
         var settingsPath = ConfigPath(root, agent, local);
@@ -124,7 +126,7 @@ public static partial class Installer
         }
         else
         {
-            log.Add(".blackbox/ will be committed with your code so the team shares provenance. Use --private to keep it local.");
+            log.Add(File.ReadAllText(Path.Combine(blackbox, ".gitignore")).Contains("sessions/") ? "Raw session logs stay on this machine (.blackbox/sessions/ is ignored). Commit .blackbox/summaries/ so CI can run bbx check. Use --private to keep everything local." : ".blackbox/ will be committed with your code so the team shares provenance. Use --private to keep it local.");
         }
         log.Add(agent switch
         {

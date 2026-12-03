@@ -69,7 +69,7 @@ public static class Readers
         {
             o.WriteLine();
             o.WriteLine(g.Prompt is { } p
-                ? c.Amber($"#{g.Number} {SessionAnalysis.Clock(p)} ") + c.Bold(SessionAnalysis.OneLine(SessionAnalysis.Describe(p), 110))
+                ? c.Amber($"#{g.Number} {SessionAnalysis.Clock(p)} ") + (SessionAnalysis.RequirementIds(p, config) is { Count: > 0 } ids ? c.Bold($"[{string.Join(", ", ids)}] ") : "") + c.Bold(SessionAnalysis.OneLine(SessionAnalysis.Describe(p), 110))
                 : c.Amber(g.Resumed ? "(resumed, no prompt yet)" : "(before first prompt)"));
             foreach (var r in g.Actions)
             {
@@ -210,69 +210,124 @@ public static class Readers
     }
 
     /// <summary>The CI gate. Exit code 1 when a rule fails or a session log fails chain verification.</summary>
-    public static int Check(string dir, string? trace, bool requireTests, string? baseRef, TextWriter o, Ansi c)
+    /// <summary>bbx check. Returns 0 (passed, maybe with warnings) or 1 (a fail finding). Usage errors throw; the caller exits 2.</summary>
+    public static int Check(string dir, CheckOptions options, string format, string? output, TextWriter o, Ansi c)
     {
-        var (root, config, sessions) = Open(dir);
-        System.Text.RegularExpressions.Regex? regex = null;
-        if (trace is not null)
+        var root = HookRecorder.FindRoot(dir) ?? throw new InvalidOperationException("No .blackbox/ found. Run 'bbx init' first.");
+        var config = BlackboxConfig.Load(Path.Combine(root, HookRecorder.DirName, "config.json"));
+        var report = Checker.Run(root, config, options);
+        var text = format switch
         {
-            try
-            {
-                regex = new(trace, System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
-            }
-            catch (ArgumentException ex)
-            {
-                throw new InvalidOperationException($"Invalid --require-trace pattern: {ex.Message}");
-            }
+            "json" => report.ToJson().ToJsonString() + "\n",
+            "md" => CheckMarkdown(report),
+            "text" => CheckText(report, c),
+            _ => throw new InvalidOperationException($"Unknown --format '{format}'. Use text, md or json."),
+        };
+        if (output is null)
+        {
+            o.Write(text);
         }
-        var r = Checker.Run(root, sessions, config, new(regex, requireTests, baseRef));
+        else
+        {
+            File.WriteAllText(output, text, new UTF8Encoding(false));
+            o.WriteLine($"Wrote {output}");
+        }
+        return report.Passed ? 0 : 1;
+    }
 
-        var rules = new List<string>();
-        if (trace is not null)
-        {
-            rules.Add($"trace /{trace}/");
-        }
-        if (requireTests)
-        {
-            rules.Add("tests");
-        }
-        var scope = baseRef is null ? "all recorded AI code" : $"AI lines added since {baseRef}";
-        o.WriteLine(c.Bold("bbx check") + c.Dim($" · {scope} · {r.Files.Count} file(s), {r.Files.Sum(f => f.AiLines)} line(s) · rules: {(rules.Count == 0 ? "none" : string.Join(", ", rules))}"));
+    private const string NoEvidence =
+        "No evidence: no session logs and no summaries in .blackbox/. If bbx runs with --private, or .blackbox/summaries/ isn't committed, " +
+        "CI can't see the evidence. Run 'bbx summarize' and commit .blackbox/summaries/.";
 
+    private static string Short(string? id) => id is { Length: > 8 } ? id[..8] : id ?? "?";
+
+    private static string CheckText(CheckReport r, Ansi c)
+    {
+        var o = new StringWriter();
+        var scope = r.Base is null ? "all recorded sessions" : $"since {r.Base} (merge base {r.MergeBase![..7]})";
+        o.WriteLine(c.Bold("bbx check") + c.Dim($" · {scope} · evidence: {r.Evidence} · {r.Files.Count} file(s), {r.Sessions.Count} session(s)"));
+        o.WriteLine(c.Dim("Rules: " + string.Join(" ", r.Rules.Select(kv => $"{kv.Key}={kv.Value}"))));
+        if (r.Evidence == "none")
+        {
+            o.WriteLine(c.Amber(NoEvidence));
+        }
         if (r.Files.Count > 0)
         {
-            var width = Math.Max(4, r.Files.Max(f => f.File.Length));
+            var w = Math.Max(4, r.Files.Max(f => f.Path.Length));
             o.WriteLine();
-            o.WriteLine(c.Dim($"  {"FILE".PadRight(width)}  {"AI LINES",8}  {"TRACE",-16} TESTS"));
+            o.WriteLine(c.Dim($"  {"FILE".PadRight(w)}  {"MATCH",-6}  {"SESSIONS",-18}  REQUIREMENTS"));
             foreach (var f in r.Files)
             {
-                var traceCell = f.Traced is null ? "-" : f.Traced == true ? string.Join(",", f.TraceIds) : "✖ untraced";
-                var testCell = !requireTests || f.HasTests is null ? "-" : f.HasTests == true ? "ok" : "✖ none";
-                var traceText = traceCell.StartsWith('✖') ? c.Red(traceCell.PadRight(16)) : traceCell.PadRight(16);
-                var testText = testCell.StartsWith('✖') ? c.Red(testCell) : testCell;
-                o.WriteLine($"  {f.File.PadRight(width)}  {f.AiLines,8}  {traceText} {testText}");
-                if (f.TraceIssue is not null)
-                {
-                    var where = string.Join("; ", f.Origins.GroupBy(x => x.Session).Select(g =>
-                        $"session {g.Key.ShortId} prompt {string.Join(", ", g.Select(x => x.Prompt is { } p ? "#" + g.Key.PromptNumber(p) : "?").Distinct())}"));
-                    o.WriteLine(c.Dim($"  {"".PadRight(width)}  {f.TraceIssue} ({where})"));
-                }
+                o.WriteLine($"  {f.Path.PadRight(w)}  {f.Match,-6}  {string.Join(",", f.Sessions.Select(Short)),-18}  {(f.RequirementIds.Count == 0 ? "-" : string.Join(",", f.RequirementIds))}");
             }
         }
-
-        o.WriteLine();
-        o.WriteLine(r.BrokenChains.Count == 0
-            ? c.Dim($"Record integrity: {sessions.Count} session log(s), hash chains verified")
-            : c.Red($"Record integrity: {string.Join(", ", r.BrokenChains.Select(s => $"{s.ShortId} ({s.Verify.Error})"))}"));
-        foreach (var line in r.Summary())
+        if (r.Sessions.Count > 0)
         {
-            o.WriteLine(c.Red("FAIL  ") + line);
+            o.WriteLine();
+            o.WriteLine(c.Dim($"  {"SESSION",-9}  {"VERIFICATION",-12}  {"PROMPTS",7}  {"GUARD",5}  REQUIREMENTS"));
+            foreach (var s in r.Sessions)
+            {
+                var ids = (s["requirement_ids"] as System.Text.Json.Nodes.JsonArray ?? []).Select(n => n!.GetValue<string>()).ToList();
+                o.WriteLine($"  {Short(s.S("session")),-9}  {s.S("verification"),-12}  {s.I("prompts"),7}  {s.O("guard").I("blocks") ?? 0,5}  {(ids.Count == 0 ? "-" : string.Join(",", ids))}");
+            }
+        }
+        o.WriteLine();
+        foreach (var f in r.Findings)
+        {
+            o.WriteLine((f.Level == "fail" ? c.Red("FAIL  ") : c.Amber("WARN  ")) + $"{f.Rule}: {f.Message}");
         }
         if (r.Passed)
         {
-            o.WriteLine(c.Green("PASS  ") + (rules.Count == 0 ? "No rules given; listing only." : "Every file with AI code meets the rules."));
+            o.WriteLine(c.Green("PASS  ") + (r.Findings.Count == 0 ? "No findings." : "No rule failed (warnings above)."));
         }
-        return r.Passed ? 0 : 1;
+        return o.ToString();
+    }
+
+    private static string CheckMarkdown(CheckReport r)
+    {
+        static string Cell(string? s) => (s ?? "").Replace("|", "\\|").Replace("\n", " ");
+        var sb = new StringBuilder();
+        var failed = r.Findings.Where(f => f.Level == "fail").Select(f => f.Rule).Distinct().ToList();
+        sb.AppendLine(r.Passed ? "### ✔ bbx check passed" : $"### ✖ bbx check failed ({string.Join(", ", failed)})").AppendLine();
+        if (r.Evidence == "none")
+        {
+            sb.AppendLine(NoEvidence).AppendLine();
+        }
+        if (r.Sessions.Count > 0)
+        {
+            sb.AppendLine("| Session | Prompts | Requirements | Verification | Guard blocks |").AppendLine("|---|---|---|---|---|");
+            foreach (var s in r.Sessions)
+            {
+                var ids = (s["requirement_ids"] as System.Text.Json.Nodes.JsonArray ?? []).Select(n => n!.GetValue<string>());
+                sb.AppendLine($"| `{Short(s.S("session"))}` | {s.I("prompts")} | {Cell(string.Join(", ", ids))} | {s.S("verification")} | {s.O("guard").I("blocks") ?? 0} |");
+            }
+            sb.AppendLine();
+        }
+        foreach (var f in r.Findings)
+        {
+            sb.AppendLine($"- {(f.Level == "fail" ? "✖ **fail**" : "⚠ warn")} · `{f.Rule}`: {Cell(f.Message)}");
+        }
+        if (r.Findings.Count > 0)
+        {
+            sb.AppendLine();
+        }
+        sb.AppendLine($"Rules: {string.Join(", ", r.Rules.Select(kv => $"`{kv.Key}={kv.Value}`"))} · evidence: {r.Evidence}");
+        return sb.ToString();
+    }
+
+    public static int Summarize(string dir, string? session, TextWriter o)
+    {
+        var (root, config, sessions) = Open(dir);
+        var targets = session is null ? sessions.Where(s => s.Records.Count > 0).ToList() : [SessionLog.Find(sessions, session)];
+        foreach (var s in targets)
+        {
+            o.WriteLine($"Wrote {Path.GetRelativePath(root, Summaries.Write(root, s, config)).Replace('\\', '/')}");
+        }
+        if (targets.Count == 0)
+        {
+            o.WriteLine("No recorded sessions yet.");
+        }
+        return 0;
     }
 
     public static int Investigate(string dir, string commit, string? output, TextWriter o)

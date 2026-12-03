@@ -1,3 +1,4 @@
+using Blackbox.Core;
 using Blackbox.Cli;
 using Blackbox.Tests.Shared;
 
@@ -26,25 +27,40 @@ public class ReaderTests
     }
 
     [Fact]
-    public void Check_FailsUntracedCode_ThenPassesWithoutRules()
+    public void Check_Text_Md_Json()
     {
-        using var p = Recorded();
-        var fail = Run(w => Readers.Check(p.Root, @"REQ-\d+", true, null, w, NoColor), expectedExit: 1);
-        Assert.Contains("src/Order.cs", fail);
-        Assert.Contains("✖ untraced", fail);
-        Assert.Contains("no requirement ID in the prompts behind it (session sess-000 prompt #1)", fail);
-        Assert.Contains("FAIL  Untraced AI code: 1 file (no requirement link)", fail);
-        Assert.DoesNotContain("without test evidence", fail); // the session ran dotnet test
+        using var p = Recorded(); // the session ends STALE, and its prompt has no requirement ID
+        var text = Run(w => Readers.Check(p.Root, new CheckOptions(null), "text", null, w, NoColor), expectedExit: 1);
+        Assert.Contains("evidence: raw", text);
+        Assert.Contains("src/Order.cs", text);
+        Assert.Contains("FAIL  fresh: Session sess-000 ended STALE", text);
+        Assert.Contains("WARN  requirement: src/Order.cs: no requirement ID", text);
 
-        var list = Run(w => Readers.Check(p.Root, null, false, null, w, NoColor));
-        Assert.Contains("PASS  No rules given; listing only.", list);
+        var md = Run(w => Readers.Check(p.Root, new CheckOptions(null), "md", null, w, NoColor), expectedExit: 1);
+        Assert.StartsWith("### ✖ bbx check failed (fresh)", md);
+        Assert.Contains("| `sess-000` | 1 |  | STALE | 0 |", md);
+
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Run(w => Readers.Check(p.Root, new CheckOptions(null), "json", null, w, NoColor), expectedExit: 1))!;
+        Assert.False(json["passed"]!.GetValue<bool>());
+        Assert.DoesNotContain("retry", json.ToJsonString()); // no prompt text in machine output
     }
 
     [Fact]
-    public void Check_BadPattern_IsAnError()
+    public void Check_LegacyFlags_AndBadInput()
     {
         using var p = Recorded();
-        Assert.Throws<InvalidOperationException>(() => Readers.Check(p.Root, "REQ-(", false, null, TextWriter.Null, NoColor));
+        var legacy = Run(w => Readers.Check(p.Root, new CheckOptions(null, LegacyTrace: @"REQ-\d+"), "text", null, w, NoColor), expectedExit: 1);
+        Assert.Contains("FAIL  requirement:", legacy);
+        Assert.Throws<InvalidDataException>(() => Readers.Check(p.Root, new CheckOptions(null, LegacyTrace: "REQ-("), "text", null, TextWriter.Null, NoColor));
+        Assert.Throws<InvalidOperationException>(() => Readers.Check(p.Root, new CheckOptions(null), "xml", null, TextWriter.Null, NoColor));
+    }
+
+    [Fact]
+    public void Summarize_WritesPromptFreeSummaries()
+    {
+        using var p = Recorded();
+        Assert.Contains("Wrote .blackbox/summaries/sess-0001.json", Run(w => Readers.Summarize(p.Root, null, w)));
+        Assert.DoesNotContain("retry", File.ReadAllText(p.Path(".blackbox", "summaries", "sess-0001.json")));
     }
 
     [Fact]
@@ -194,5 +210,23 @@ public class InvestigateCommandTests
         Assert.Contains("Verification at commit time: **VERIFIED**", md);
         Assert.Contains("#1: Add order", md);
         Assert.Contains("5 passed", md);
+    }
+}
+
+public class RequirementDisplayTests
+{
+    [Fact]
+    public void TimelineAndReport_ShowPromptIds()
+    {
+        using var p = new TempProject();
+        Installer.Install(p.Root, false, false, null);
+        new SessionBuilder(p).Start().Prompt("ORD-12 make the retry count 5").Edit("src/A.cs", "x").Stop();
+        using var w = new StringWriter();
+        Readers.Timeline(p.Root, null, w, new Ansi(false));
+        Assert.Contains("#1 10:00:01 [ORD-12] ORD-12 make the retry count 5", w.ToString());
+
+        using var md = new StringWriter();
+        Readers.Report(p.Root, null, "md", null, md);
+        Assert.Contains("**#1 · 10:00:01** [ORD-12] ORD-12 make", md.ToString());
     }
 }
