@@ -7,15 +7,16 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>bbx</ToolCommandName>
     <PackageId>AgentBlackbox</PackageId>
-    <Description>A flight recorder for AI coding agents. Records what Claude Code does into a hash-chained log and produces incident reports and line-level provenance.</Description>
-    <PackageTags>claude-code;ai;agents;audit;provenance;flight-recorder;cli</PackageTags>
+    <Description>Requirement-to-test traceability for AI-written code. Records what your coding agent does into a hash-chained log, stops it from finishing on stale test evidence, checks pull requests against requirement IDs and fresh tests, and builds a traceability matrix.</Description>
+    <PackageTags>claude-code;ai;agents;audit;provenance;traceability;requirements;ci;cli</PackageTags>
     <PackageProjectUrl>https://github.com/sayinbrahim/agent-blackbox</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <!-- AOT per-RID packages must be packed on a matching OS (see .github/workflows/release.yml); "any" is the framework-dependent fallback -->
     <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-arm64;osx-x64;any</ToolPackageRuntimeIdentifiers>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <!-- nuget.org doesn't render HTML, so the package gets its own plain-Markdown README -->
+    <None Include="..\..\docs\NUGET.md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Blackbox.Core\Blackbox.Core.csproj" />
