@@ -126,7 +126,21 @@ public class CommandClassifierTests
     [InlineData("echo latest", CommandKind.Other)]
     [InlineData("dotnet testing-tool", CommandKind.Other)]
     [InlineData("cat format.txt", CommandKind.Other)]
+    [InlineData("dotnet test 2>&1 | tail -15", CommandKind.Test)]
+    [InlineData("FOO=1 dotnet test", CommandKind.Test)]
+    // Faking test evidence: the words alone are not a test run.
+    [InlineData("echo dotnet test", CommandKind.Other)]
+    [InlineData("git commit -m \"run dotnet test\"", CommandKind.Other)]
+    [InlineData("cat >> ci.yml <<'EOF'\n  - run: dotnet test\nEOF", CommandKind.Other)]
+    [InlineData("grep -n 'npm test' README.md", CommandKind.Other)]
+    [InlineData("echo rm -rf bin", CommandKind.Other)]
     public void Classifies(string command, CommandKind expected) => Assert.Equal(expected, _c.Classify(command));
+
+    [Theory]
+    [InlineData("cd src && dotnet test --no-build | tail -3", "dotnet test --no-build")]
+    [InlineData("cat >> x <<'EOF'\nsecret code\nEOF\ndotnet test", "dotnet test")]
+    [InlineData("git status", null)]
+    public void TestCommand_IsJustTheTestCall(string command, string? expected) => Assert.Equal(expected, _c.TestCommand(command));
 
     [Fact]
     public void ExtraPatterns_FromConfig()
