@@ -30,6 +30,8 @@ public sealed record PromptGroup(JsonObject? Prompt, int Number, bool Resumed, I
 public sealed partial class SessionAnalysis
 {
     public SessionLog Session { get; }
+
+    public BlackboxConfig Config { get; }
     public Freshness Freshness { get; }
     public IReadOnlyList<Anomaly> Anomalies { get; }
     public IReadOnlyList<FileTouch> Files { get; }
@@ -48,6 +50,7 @@ public sealed partial class SessionAnalysis
     public SessionAnalysis(SessionLog session, BlackboxConfig config)
     {
         Session = session;
+        Config = config;
         var records = session.Records;
         PromptCount = session.Prompts.Count();
         ToolCalls = records.Count(r => r.IsToolResult());
@@ -175,6 +178,12 @@ public sealed partial class SessionAnalysis
         Flush();
         return groups;
     }
+
+    /// <summary>A prompt's requirement IDs: stored at record time (0.4+), else read from the prompt text.</summary>
+    public static IReadOnlyList<string> RequirementIds(JsonObject prompt, BlackboxConfig config) =>
+        prompt.O("data")?["requirement_ids"] is JsonArray a
+            ? [.. a.Select(n => n!.GetValue<string>())]
+            : RequirementExtractor.Lenient(config).Find(prompt.O("data").S("prompt"));
 
     /// <summary>One-line description of a record, e.g. "Edit src/a.cs (+12 -3)" or "Bash `dotnet test` (exit 1)".</summary>
     public static string Describe(JsonObject r)

@@ -4,121 +4,236 @@ using System.Text.RegularExpressions;
 
 namespace Blackbox.Core;
 
-/// <summary>Rules for <c>bbx check</c>. Trace: a regex for requirement IDs. Base: only lines added since the merge base with this ref.</summary>
-public sealed record CheckOptions(Regex? Trace, bool RequireTests, string? Base);
+/// <param name="Base">Changes since the merge base with this ref. Null: every recorded session.</param>
+/// <param name="LegacyTrace">0.2-0.3 --require-trace: sets the requirement pattern and makes the rule fail.</param>
+/// <param name="LegacyTests">0.2-0.3 --require-tests: makes the tests rule fail.</param>
+public sealed record CheckOptions(string? Base, string Head = "HEAD", string? LegacyTrace = null, bool LegacyTests = false);
 
-/// <summary>
-/// One file with AI-written lines. Traced is null when the trace rule doesn't apply (no rule, or not source);
-/// when false, TraceIssue says why. HasTests is null when the test rule doesn't apply (not source, or a test file itself).
-/// </summary>
-public sealed record CheckFile(
-    string File, int AiLines, IReadOnlyList<LineOrigin> Origins,
-    bool? Traced, IReadOnlyList<string> TraceIds, string? TraceIssue, bool? HasTests);
+/// <param name="Level">warn or fail.</param>
+public sealed record CheckFinding(string Rule, string Level, string? File, string? Session, string Message);
 
-public sealed record CheckResult(CheckOptions Options, IReadOnlyList<CheckFile> Files, IReadOnlyList<SessionLog> BrokenChains)
+/// <param name="Match">exact (a session's last edit is the committed content), likely (edited by a session since the base) or none.</param>
+public sealed record CheckFileResult(string Path, string Match, IReadOnlyList<string> Sessions, IReadOnlyList<string> RequirementIds);
+
+public sealed record CheckReport(
+    string Evidence, string? Base, string Head, string? MergeBase, IReadOnlyDictionary<string, string> Rules,
+    IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CheckFileResult> Files, IReadOnlyList<JsonObject> Sessions)
 {
-    public int Untraced => Files.Count(f => f.Traced == false);
-    public int Untested => Options.RequireTests ? Files.Count(f => f.HasTests == false) : 0;
-    public bool Passed => BrokenChains.Count == 0 && Untraced == 0 && Untested == 0;
+    public bool Passed => Findings.All(f => f.Level != "fail");
 
-    /// <summary>Findings in DO-178C terms, one line each. Empty when everything passes.</summary>
-    public IReadOnlyList<string> Summary()
+    /// <summary>Machine output, schema 1. Keep fields stable; add, don't rename.</summary>
+    public JsonObject ToJson() => new()
     {
-        var lines = new List<string>();
-        if (Untraced > 0)
+        ["schema"] = 1,
+        ["passed"] = Passed,
+        ["evidence"] = Evidence,
+        ["base"] = Base,
+        ["head"] = Head,
+        ["merge_base"] = MergeBase,
+        ["rules"] = new JsonObject([.. Rules.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))]),
+        ["findings"] = new JsonArray([.. Findings.Select(f => (JsonNode)new JsonObject
         {
-            lines.Add($"Untraced AI code: {Files(Untraced)} (no requirement link)");
-        }
-        if (Untested > 0)
+            ["rule"] = f.Rule, ["level"] = f.Level, ["file"] = f.File, ["session"] = f.Session, ["message"] = f.Message,
+        })]),
+        ["files"] = new JsonArray([.. Files.Select(f => (JsonNode)new JsonObject
         {
-            lines.Add($"AI source changes without test evidence: {Files(Untested)}");
-        }
-        if (BrokenChains.Count > 0)
+            ["path"] = f.Path, ["match"] = f.Match,
+            ["sessions"] = new JsonArray([.. f.Sessions.Select(x => (JsonNode)x)]),
+            ["requirement_ids"] = new JsonArray([.. f.RequirementIds.Select(x => (JsonNode)x)]),
+        })]),
+        ["sessions"] = new JsonArray([.. Sessions.Select(s => (JsonNode)new JsonObject
         {
-            lines.Add($"Record integrity: {BrokenChains.Count} session log{(BrokenChains.Count == 1 ? "" : "s")} failed hash chain verification");
-        }
-        return lines;
-
-        static string Files(int n) => n == 1 ? "1 file" : $"{n.ToString(CultureInfo.InvariantCulture)} files";
-    }
+            ["id"] = s.S("session"), ["start"] = s.S("start"), ["end"] = s.S("end"), ["branch"] = s.S("branch"),
+            ["verification"] = s.S("verification"), ["requirement_ids"] = s["requirement_ids"]?.DeepClone(),
+            ["prompts"] = s.I("prompts"), ["guard_blocks"] = s.O("guard").I("blocks") ?? 0,
+            ["files"] = new JsonArray([.. (s["files"] as JsonArray ?? []).Select(f => (JsonNode)f!.S("path")!)]),
+        })]),
+    };
 }
 
+/// <summary>
+/// <c>bbx check</c>: rules over evidence summaries (built from raw logs where they exist, read from .blackbox/summaries where not).
+/// fresh: a session behind the change ended STALE or FAILED. requirement: no ID in the prompts behind a file, the session's branch
+/// or the commits that changed it. tests: no passing test run after the session's last edit of a source file. unrecorded: a changed
+/// source file no recorded session explains. Integrity problems (broken chain, summary that disagrees with its log) always fail.
+/// </summary>
 public static partial class Checker
 {
-    /// <summary>
-    /// Rules apply to source files (see <see cref="BlackboxConfig.IsSource"/>); docs are listed but not judged.
-    /// AI code is what <see cref="Provenance.Blame"/> attributes to a recorded agent edit. With a base ref, only lines
-    /// added since the merge base count. A line traces when its prompt, or an earlier prompt in the same session,
-    /// matches the trace regex. A source file has test evidence when every session behind it ran tests or changed a test file.
-    /// </summary>
-    public static CheckResult Run(string root, IReadOnlyList<SessionLog> sessions, BlackboxConfig config, CheckOptions options)
-    {
-        var mergeBase = options.Base is null ? null : Investigator.Git(root, "merge-base", options.Base, "HEAD").Trim();
-        var candidates = sessions
-            .SelectMany(s => s.Records.Where(r => r.IsFileChange()))
-            .Select(r => r.O("data").S("file"))
-            .OfType<string>()
-            .Where(f => !f.StartsWith("<outside>", StringComparison.Ordinal) && !config.IsIgnored(f) && File.Exists(Path.Combine(root, f)))
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal);
+    public static readonly string[] RuleNames = ["fresh", "requirement", "tests", "unrecorded"];
 
-        var files = new List<CheckFile>();
-        foreach (var file in candidates)
+    public static Dictionary<string, string> Rules(BlackboxConfig config, string? legacyTrace = null, bool legacyTests = false)
+    {
+        var rules = RuleNames.ToDictionary(r => r, r => config.CheckRules.GetValueOrDefault(r) is { } v && v is "off" or "warn" or "fail" ? v : Default(r));
+        if (legacyTrace is not null)
         {
-            var added = mergeBase is null ? null : AddedLines(root, mergeBase, file);
-            var origins = Provenance.Blame(root, file, sessions).Lines
-                .Where(l => l.Origin is not null && (added is null || added.Contains(l.Number)))
-                .Select(l => l.Origin!)
-                .ToList();
-            if (origins.Count == 0)
+            rules["requirement"] = "fail";
+        }
+        if (legacyTests)
+        {
+            rules["tests"] = "fail";
+        }
+        return rules;
+
+        static string Default(string rule) => rule switch { "fresh" => "fail", "unrecorded" => "off", _ => "warn" };
+    }
+
+    public static RequirementExtractor Extractor(BlackboxConfig config, string? legacyTrace = null) =>
+        legacyTrace is null ? RequirementExtractor.From(config) : RequirementExtractor.From(legacyTrace);
+
+    public static CheckReport Run(string root, BlackboxConfig config, CheckOptions options)
+    {
+        var rules = Rules(config, options.LegacyTrace, options.LegacyTests);
+        var rx = Extractor(config, options.LegacyTrace);
+        if (options.LegacyTrace is not null)
+        {
+            config = config.WithRequirementPattern(options.LegacyTrace);
+        }
+        var findings = new List<CheckFinding>();
+
+        // Evidence: raw logs where present (and committed summaries checked against them), committed summaries elsewhere.
+        var logs = SessionLog.LoadAll(root);
+        var byId = logs.ToDictionary(l => SessionStore.SafeId(l.Id), StringComparer.Ordinal);
+        var summaries = new List<JsonObject>();
+        foreach (var log in logs.Where(l => l.Records.Count > 0))
+        {
+            if (!log.Verify.Ok)
+            {
+                findings.Add(new("integrity", "fail", null, log.ShortId, $"Session {log.ShortId}: hash chain verification failed ({log.Verify.Error})."));
+            }
+            summaries.Add(Summaries.Build(log, config));
+        }
+        var committed = Summaries.Load(root);
+        foreach (var s in committed)
+        {
+            var id = SessionStore.SafeId(s.S("session"));
+            if (byId.TryGetValue(id, out var log))
+            {
+                if (Summaries.Verify(s, log) is { } problem)
+                {
+                    findings.Add(new("integrity", "fail", null, Short(id), $"Summary {Short(id)} disagrees with its session log: {problem}."));
+                }
+            }
+            else
+            {
+                summaries.Add(s);
+            }
+        }
+        var summaryOnly = committed.Count(s => !byId.ContainsKey(SessionStore.SafeId(s.S("session"))));
+        var evidence = (logs.Count > 0, summaryOnly > 0) switch
+        {
+            (true, true) => "mixed",
+            (true, false) => "raw",
+            (false, true) => "summaries",
+            _ => "none",
+        };
+
+        // Scope: files changed in base..head and the sessions that explain them; without a base, every session.
+        string? mergeBase = null;
+        DateTimeOffset? baseTime = null;
+        List<string> changed;
+        if (options.Base is not null)
+        {
+            mergeBase = Investigator.Git(root, "merge-base", options.Base, options.Head).Trim();
+            baseTime = DateTimeOffset.FromUnixTimeSeconds(long.Parse(Investigator.Git(root, "show", "-s", "--format=%ct", mergeBase).Trim(), CultureInfo.InvariantCulture));
+            changed = [.. Investigator.Git(root, "diff", "--name-only", "--no-renames", mergeBase, options.Head)
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(f => !f.StartsWith(HookRecorder.DirName + "/", StringComparison.Ordinal) && !config.IsIgnored(f))];
+        }
+        else
+        {
+            changed = [.. summaries.SelectMany(Files).Select(f => f.S("path")!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        }
+
+        var files = new List<CheckFileResult>();
+        var inScope = new List<JsonObject>(options.Base is null ? summaries : []);
+        foreach (var path in changed)
+        {
+            var edits = summaries.Select(s => (Summary: s, File: Files(s).FirstOrDefault(f => f.S("path") == path))).Where(x => x.File is not null).ToList();
+            var committedHashes = Investigator.BlobHashes(root, options.Head, path);
+            var exact = edits.Where(e => e.File!.S("after_hash") is { } h && committedHashes.Contains(h)).ToList();
+            var likely = edits.Where(e => baseTime is null || (DateTimeOffset.TryParse(e.Summary.S("end"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end) && end >= baseTime)).ToList();
+            var (match, behind) = exact.Count > 0 ? ("exact", exact) : likely.Count > 0 ? ("likely", likely) : ("none", []);
+            foreach (var b in behind.Where(b => !inScope.Contains(b.Summary)))
+            {
+                inScope.Add(b.Summary);
+            }
+
+            var ids = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var (s, f) in behind)
+            {
+                ids.UnionWith(Strings(f!["requirement_ids"]));
+                if (config.RequirementSources.Contains("branch"))
+                {
+                    ids.UnionWith(rx.Find(s.S("branch")));
+                }
+            }
+            if (mergeBase is not null && config.RequirementSources.Contains("commit") && behind.Count > 0)
+            {
+                ids.UnionWith(rx.Find(Investigator.Git(root, "log", "--format=%B", $"{mergeBase}..{options.Head}", "--", path)));
+            }
+            files.Add(new(path, match, [.. behind.Select(b => b.Summary.S("session")!).Distinct()], [.. ids]));
+
+            var source = config.IsSource(path) && !IsTestPath(config, path);
+            if (behind.Count == 0)
+            {
+                if (source && options.Base is not null)
+                {
+                    Add("unrecorded", path, null, $"{path}: changed with no recorded agent edit (human-written or unrecorded).");
+                }
+                continue;
+            }
+            if (!config.IsSource(path))
             {
                 continue;
             }
-            var distinct = origins.DistinctBy(o => (o.Session, o.Prompt)).ToList();
-            var source = config.IsSource(file);
-            var (ids, issue) = source ? Trace(distinct, options.Trace) : ([], null);
-            bool? traced = options.Trace is null || !source ? null : ids.Count > 0;
-            bool? hasTests = source && !IsTestPath(file)
-                ? distinct.Select(o => o.Session).Distinct().All(HasTestEvidence)
-                : null;
-            files.Add(new(file, origins.Count, distinct, traced, ids, issue, hasTests));
+            if (ids.Count == 0)
+            {
+                Add("requirement", path, Short(behind[0].Summary.S("session")), $"{path}: no requirement ID in the prompts behind it, the branch or the commits.");
+            }
+            if (source)
+            {
+                foreach (var (s, f) in behind.Where(b => !HasPassingRunAfter(b.Summary, b.File!.S("last_edit"), config)))
+                {
+                    Add("tests", path, Short(s.S("session")), $"{path}: changed by session {Short(s.S("session"))} with no passing test run afterwards.");
+                }
+            }
         }
 
-        return new(options, files, [.. sessions.Where(s => !s.Verify.Ok)]);
+        foreach (var s in inScope.Where(s => s.S("verification") is "STALE" or "FAILED"))
+        {
+            Add("fresh", null, Short(s.S("session")), $"Session {Short(s.S("session"))} ended {s.S("verification")}: {(s.S("verification") == "STALE" ? "source changed after the last passing test run" : "the last test run failed")}.");
+        }
+
+        var order = new[] { "integrity", "fresh", "requirement", "tests", "unrecorded" };
+        return new(evidence, options.Base, options.Head, mergeBase, rules,
+            [.. findings.OrderBy(f => System.Array.IndexOf(order, f.Rule)).ThenBy(f => f.File, StringComparer.Ordinal)],
+            files, [.. inScope.OrderBy(s => s.S("start"), StringComparer.Ordinal)]);
+
+        void Add(string rule, string? file, string? session, string message)
+        {
+            if (rules[rule] != "off")
+            {
+                findings.Add(new(rule, rules[rule], file, session, message));
+            }
+        }
     }
 
-    private static (IReadOnlyList<string> Ids, string? Issue) Trace(IReadOnlyList<LineOrigin> origins, Regex? trace)
-    {
-        if (trace is null)
-        {
-            return ([], null);
-        }
-        var ids = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var o in origins)
-        {
-            if (o.Prompt is null)
-            {
-                return ([], "no prompt recorded before the edit");
-            }
-            var prompts = o.Session.Prompts.Where(p => p.Seq() <= o.Prompt.Seq()).ToList();
-            if (prompts.All(p => p.O("data").S("prompt") is null))
-            {
-                return ([], "prompt not recorded (record_prompts is hash or off)");
-            }
-            var found = prompts.SelectMany(p => trace.Matches(p.O("data").S("prompt") ?? "").Select(m => m.Value)).ToList();
-            if (found.Count == 0)
-            {
-                return ([], "no requirement ID in the prompts behind it");
-            }
-            ids.UnionWith(found);
-        }
-        return ([.. ids], null);
-    }
+    /// <summary>A passing run after the edit that ran at least min_tests tests (when the count is known). A touched test file is not enough.</summary>
+    private static bool HasPassingRunAfter(JsonObject summary, string? lastEdit, BlackboxConfig config) =>
+        (summary["tests"] as JsonArray ?? []).OfType<JsonObject>().Any(t =>
+            t.B("success") == true
+            && (t.O("counts").I("t") is not { } n || n >= config.MinTests)
+            && string.CompareOrdinal(t.S("ts"), lastEdit) > 0);
 
-    private static bool HasTestEvidence(SessionLog s) =>
-        s.Records.Any(r => r.Kind() == "TestCompleted" || (r.IsFileChange() && IsTestPath(r.O("data").S("file") ?? "")));
+    private static IEnumerable<JsonObject> Files(JsonObject summary) => (summary["files"] as JsonArray ?? []).OfType<JsonObject>();
 
-    /// <summary>Test files by convention: a tests/spec path segment or name part, or a name ending in Test(s)/Spec.</summary>
+    private static IEnumerable<string> Strings(JsonNode? n) => (n as JsonArray ?? []).Select(x => x!.GetValue<string>());
+
+    private static string Short(string? id) => id is { Length: > 8 } ? id[..8] : id ?? "?";
+
+    /// <summary>Test files: check.test_paths globs, or by convention a tests/spec segment or a name ending in Test(s)/Spec.</summary>
+    public static bool IsTestPath(BlackboxConfig config, string path) => config.IsTestPath(path) || IsTestPath(path);
+
     public static bool IsTestPath(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);
@@ -129,34 +244,4 @@ public static partial class Checker
 
     [GeneratedRegex(@"(^|[/\\._-])(tests?|specs?|__tests__)([/\\._-]|$)", RegexOptions.IgnoreCase)]
     private static partial Regex TestSegment();
-
-    /// <summary>Line numbers (in the working tree) added since <paramref name="mergeBase"/>. Untracked files count as all new.</summary>
-    private static HashSet<int> AddedLines(string root, string mergeBase, string file)
-    {
-        var set = new HashSet<int>();
-        if (Investigator.Git(root, "ls-files", "--", file).Trim().Length == 0)
-        {
-            if (Investigator.Git(root, "ls-files", "--others", "--exclude-standard", "--", file).Trim().Length == 0)
-            {
-                return set; // git-ignored: never part of a change
-            }
-            var count = File.ReadLines(Path.Combine(root, file)).Count();
-            set.UnionWith(Enumerable.Range(1, count));
-            return set;
-        }
-        foreach (var line in Investigator.Git(root, "diff", "-U0", "--no-color", "--no-ext-diff", mergeBase, "--", file).Split('\n'))
-        {
-            var m = Hunk().Match(line);
-            if (m.Success)
-            {
-                var start = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-                var len = m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 1;
-                set.UnionWith(Enumerable.Range(start, len));
-            }
-        }
-        return set;
-    }
-
-    [GeneratedRegex(@"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")]
-    private static partial Regex Hunk();
 }

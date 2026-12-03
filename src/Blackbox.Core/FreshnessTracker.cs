@@ -159,6 +159,8 @@ public sealed partial class FreshnessTracker(BlackboxConfig config)
         return t;
     }
 
+    public static bool IsFiltered(string command) => Filtered().IsMatch(command);
+
     // --filter (dotnet), -k (pytest), -t / --testNamePattern (jest), -run (go): a run of selected tests only.
     [GeneratedRegex(@"(?:^|\s)(?:--filter|-k|-t|--testNamePattern|-run)(?:[\s=]|$)")]
     private static partial Regex Filtered();

@@ -39,6 +39,10 @@ public static class HookRecorder
             {
                 var record = Append(blackbox, builder.Build(input, eventArg, now), now, config);
                 appended?.Add(record);
+                if (record.Kind() == "SessionEnded")
+                {
+                    WriteSummary(root, record, config, now);
+                }
             }
             return root;
         }
@@ -62,6 +66,22 @@ public static class HookRecorder
                 LogError(Path.GetDirectoryName(blackboxDir)!, ex, now);
             }
         });
+
+    /// <summary>The evidence summary for CI. A failure is logged; the session log is what matters.</summary>
+    private static void WriteSummary(string root, JsonObject ended, BlackboxConfig config, DateTimeOffset now)
+    {
+        try
+        {
+            if (new SessionStore(Path.Combine(root, DirName)).FindSessionFile(ended.S("session") ?? "") is { } file)
+            {
+                Summaries.Write(root, SessionLog.Load(file), config);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException)
+        {
+            LogError(root, ex, now);
+        }
+    }
 
     public static void LogError(string root, Exception ex, DateTimeOffset now)
     {

@@ -61,6 +61,11 @@ public sealed class RecordBuilder(string root, BlackboxConfig config, string bbx
                 actor = "human";
                 Copy(input, data, "prompt_id");
                 var prompt = Str(input, "prompt") ?? "";
+                // IDs are kept even when the prompt is hashed or dropped, so traceability survives record_prompts: hash|off.
+                if (RequirementExtractor.Lenient(config).Find(prompt) is { Count: > 0 } ids)
+                {
+                    data["requirement_ids"] = new JsonArray([.. ids.Select(i => (JsonNode)i)]);
+                }
                 if (config.RecordPrompts == "full")
                 {
                     data["prompt"] = Truncate(prompt, 16 * 1024);
