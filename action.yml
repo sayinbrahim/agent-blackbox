@@ -79,6 +79,10 @@ runs:
         esac
         tag=""
         if [ -n "$INPUT_VERSION" ]; then tag="v${INPUT_VERSION#v}"
+        elif [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+$ ]]; then
+          # @v0.4 is a moving tag, not a release: use the newest v0.4.x release.
+          tag=$(gh release list --repo sayinbrahim/agent-blackbox --limit 100 --json tagName --jq "[.[].tagName | select(startswith(\"$ACTION_REF.\"))][0] // empty")
+          [ -n "$tag" ] || { echo "No release matches $ACTION_REF.x." >&2; exit 1; }
         elif [[ "$ACTION_REF" == v[0-9]* ]]; then tag="$ACTION_REF"
         fi
         dir="$RUNNER_TEMP/bbx"; rm -rf "$dir"; mkdir -p "$dir"
