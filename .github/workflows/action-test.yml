@@ -53,6 +53,7 @@ jobs:
           working-directory: fixture
           bbx-path: out-bbx/bbx
           base: ${{ steps.fx.outputs.base }}
+          head: HEAD   # the fixture is its own repository; the outer PR's head commit isn't in it
           comment: "false"
           report-artifact: "false"
 
@@ -94,6 +95,7 @@ jobs:
           working-directory: fixture
           bbx-path: out-bbx/bbx
           base: ${{ steps.fx.outputs.base }}
+          head: HEAD   # the fixture is its own repository; the outer PR's head commit isn't in it
           comment: "false"
           report-artifact: "false"
           fail-on-check: "false"
