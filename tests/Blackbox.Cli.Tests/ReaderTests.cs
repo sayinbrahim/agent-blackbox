@@ -230,3 +230,27 @@ public class RequirementDisplayTests
         Assert.Contains("**#1 · 10:00:01** [ORD-12] ORD-12 make", md.ToString());
     }
 }
+
+public class TraceabilityCommandTests
+{
+    [Fact]
+    public void Rtm_Csv_ToFileKeepsTheBom_AndExportPrintsJson()
+    {
+        using var p = new TempProject();
+        Installer.Install(p.Root, false, false, null);
+        new SessionBuilder(p).Start().Prompt("ORD-12 go").Edit("src/A.cs", "class A { }").Test().Stop();
+
+        var csv = p.Path("rtm.csv");
+        Readers.Rtm(p.Root, new CheckOptions(null), "csv", csv, TextWriter.Null);
+        Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, File.ReadAllBytes(csv)[..3]);
+
+        using var md = new StringWriter();
+        Readers.Rtm(p.Root, new CheckOptions(null), "md", null, md);
+        Assert.Contains("| ORD-12 |", md.ToString());
+
+        using var json = new StringWriter();
+        Readers.Export(p.Root, "agent-trace", new AgentTraceOptions(null, null, null), null, json);
+        Assert.Equal("src/A.cs", System.Text.Json.Nodes.JsonNode.Parse(json.ToString())!["files"]![0]!["path"]!.GetValue<string>());
+        Assert.Throws<InvalidOperationException>(() => Readers.Export(p.Root, "spdx", new AgentTraceOptions(null, null, null), null, TextWriter.Null));
+    }
+}

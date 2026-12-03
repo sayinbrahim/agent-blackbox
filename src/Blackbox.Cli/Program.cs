@@ -298,6 +298,23 @@ public static class Program
             r.GetValue(checkFormat)!, r.GetValue(checkOutput), Console.Out, Ansi.Auto())));
         root.Subcommands.Add(check);
 
+        var rtmBase = new Option<string?>("--base") { Description = "Changes since the merge base with this ref. Default: every recorded session." };
+        var rtmHead = new Option<string>("--head") { Description = "The end of the range. Default: HEAD.", DefaultValueFactory = _ => "HEAD" };
+        var rtmFormat = new Option<string>("--format") { Description = "md (default), csv (opens in Excel) or json.", DefaultValueFactory = _ => "md" };
+        var rtmOutput = new Option<string?>("--output", "-o") { Description = "Write to this file instead of stdout." };
+        var rtm = new Command("rtm", "Requirements traceability matrix: each requirement ID with its sessions, files, test evidence, status and commits.") { rtmBase, rtmHead, rtmFormat, rtmOutput };
+        rtm.SetAction(r => CheckExit(() => Readers.Rtm(Environment.CurrentDirectory, new CheckOptions(r.GetValue(rtmBase), r.GetValue(rtmHead)!), r.GetValue(rtmFormat)!, r.GetValue(rtmOutput), Console.Out)));
+        root.Subcommands.Add(rtm);
+
+        var exportFormat = new Option<string>("--format") { Description = "agent-trace (https://agent-trace.dev).", Required = true };
+        var exportSession = new Option<string?>("--session") { Description = "Only lines from this session (id or prefix)." };
+        var exportBase = new Option<string?>("--base") { Description = "Only files changed since the merge base with this ref." };
+        var exportHead = new Option<string?>("--head") { Description = "The end of the range and the revision recorded in the trace. Default: HEAD." };
+        var exportOutput = new Option<string?>("--output", "-o") { Description = "Write to this file instead of stdout." };
+        var export = new Command("export", "Export recorded AI edits in another format. agent-trace: an Agent Trace record with the lines bbx attributes to the agent.") { exportFormat, exportSession, exportBase, exportHead, exportOutput };
+        export.SetAction(r => CheckExit(() => Readers.Export(Environment.CurrentDirectory, r.GetValue(exportFormat)!, new AgentTraceOptions(r.GetValue(exportSession), r.GetValue(exportBase), r.GetValue(exportHead)), r.GetValue(exportOutput), Console.Out)));
+        root.Subcommands.Add(export);
+
         var summarizeSession = SessionArg();
         var summarize = new Command("summarize", "Write evidence summaries (.blackbox/summaries/<session>.json, no prompt text) for CI. Default: every session.") { summarizeSession };
         summarize.SetAction(r => Guard(() => Readers.Summarize(Environment.CurrentDirectory, r.GetValue(summarizeSession), Console.Out)));

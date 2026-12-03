@@ -152,7 +152,8 @@ public static partial class Checker
             var committedHashes = Investigator.BlobHashes(root, options.Head, path);
             var exact = edits.Where(e => e.File!.S("after_hash") is { } h && committedHashes.Contains(h)).ToList();
             var likely = edits.Where(e => baseTime is null || (DateTimeOffset.TryParse(e.Summary.S("end"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end) && end >= baseTime)).ToList();
-            var (match, behind) = exact.Count > 0 ? ("exact", exact) : likely.Count > 0 ? ("likely", likely) : ("none", []);
+            // Several sessions can have written the same content; the last one is behind the committed change.
+            var (match, behind) = exact.Count > 0 ? ("exact", [exact.MaxBy(e => e.Summary.S("end"), StringComparer.Ordinal)]) : likely.Count > 0 ? ("likely", likely) : ("none", []);
             foreach (var b in behind.Where(b => !inScope.Contains(b.Summary)))
             {
                 inScope.Add(b.Summary);
