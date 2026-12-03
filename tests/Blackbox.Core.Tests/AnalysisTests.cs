@@ -75,6 +75,9 @@ public class AnalysisTests
     [InlineData("Passed!  - Failed:     0, Passed:    12, Skipped:     1, Total:    13 - x.dll", 12, 0, 1, 13)]
     [InlineData("Passed!  - Failed: 0, Passed: 2, Skipped: 0, Total: 2\nFailed!  - Failed: 1, Passed: 3, Skipped: 0, Total: 4", 5, 1, 0, 6)]
     [InlineData("Test summary: total: 133, failed: 0, succeeded: 133, skipped: 0, duration: 2.1s", 133, 0, 0, 133)]
+    // dotnet prints this line in the machine's language; the field order is the same everywhere.
+    [InlineData("Başarılı!  - Başarısız:     0, Başarılı:     3, Atlanan:     0, Toplam:     3, Süre: 228 ms - Orders.Tests.dll (net10.0)", 3, 0, 0, 3)]
+    [InlineData("Réussi!  - Échec:     1, Réussite:     4, Ignorée(s):     0, Total:     5, Durée: 1 s", 4, 1, 0, 5)]
     public void ParsesTestCounts(string output, int passed, int failed, int skipped, int total) =>
         Assert.Equal(new TestCounts(passed, failed, skipped, total), SessionAnalysis.ParseTestCounts(output));
 

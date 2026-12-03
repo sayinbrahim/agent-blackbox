@@ -140,6 +140,21 @@ public class CheckTests
         Checker.Run(p.Root, config ?? new BlackboxConfig(), new CheckOptions(baseRef, "HEAD"));
 
     [Fact]
+    public void SeveralSessionsWithTheSameContent_TheLastOneIsBehindTheChange()
+    {
+        var (p, b) = Repo();
+        using var _ = p;
+        // An older session wrote the same content and ended STALE; the newer one is the change being checked.
+        new SessionBuilder(p, "sess-0old").At(0).Start().Prompt("go").Edit("src/A.cs", "x").Test().Edit("src/A.cs", "int a = 5;").Stop();
+        new SessionBuilder(p, "sess-1new").At(30).Start().Prompt("ORD-1 go").Edit("src/A.cs", "int a = 5;").Test().Stop();
+        Commit(p, "a");
+
+        var r = Run(p, b);
+        Assert.Equal(["sess-1new"], r.Files.Single().Sessions);
+        Assert.Empty(r.Findings);
+    }
+
+    [Fact]
     public void Verified_WithAnId_Passes_WithNoFindings()
     {
         var (p, b) = Repo();

@@ -288,7 +288,8 @@ public sealed partial class SessionAnalysis
     [GeneratedRegex(@"No test matches the given testcase filter|No test is available in|\bno tests ran\b|No tests found", RegexOptions.IgnoreCase)]
     private static partial Regex NoTests();
 
-    [GeneratedRegex(@"(?:Passed|Failed)!\s+-\s+Failed:\s+(?<f>\d+),\s+Passed:\s+(?<p>\d+),\s+Skipped:\s+(?<s>\d+),\s+Total:\s+(?<t>\d+)")]
+    // Same line in every language dotnet prints ("Başarılı!  - Başarısız: 0, Başarılı: 3, Atlanan: 0, Toplam: 3"): matched by position.
+    [GeneratedRegex(@"[\p{L}]+!\s+-\s+[^:,\d\n]+:\s+(?<f>\d+),\s+[^:,\d\n]+:\s+(?<p>\d+),\s+[^:,\d\n]+:\s+(?<s>\d+),\s+[^:,\d\n]+:\s+(?<t>\d+)")]
     private static partial Regex VsTestSummary();
 
     // "Test summary: total: 12, failed: 0, succeeded: 12, skipped: 0"
