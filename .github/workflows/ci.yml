@@ -61,12 +61,20 @@ jobs:
       - run: npm test
       - run: npm run package
       # A real VS Code, with the extension, on a file this repo's own recordings attribute to the agent.
+      # A real VS Code, with the extension, on a file a recorded agent Write created in a scratch project.
       - name: VS Code integration test
         run: |
-          dotnet build ../src/Blackbox.Cli -c Release -o ../out-bbx
-          file=$(cd .. && for f in $(git ls-files 'src/*.cs'); do n=$(out-bbx/bbx blame "$f" --json | jq '.lines | length'); if [ "$n" -gt 0 ]; then echo "$f"; break; fi; done)
-          echo "file: $file"
-          xvfb-run -a node out/test/runIntegration.js .. "../$file" ../out-bbx/bbx
+          set -euo pipefail
+          dotnet build ../src/Blackbox.Cli -c Release -o "$GITHUB_WORKSPACE/out-bbx"
+          bbx="$GITHUB_WORKSPACE/out-bbx/bbx"
+          proj="$RUNNER_TEMP/demo"; mkdir -p "$proj/src"
+          (cd "$proj" && git init -q && "$bbx" init >/dev/null)
+          printf 'public class Demo\n{\n    public int Value => 42;\n}\n' > "$proj/src/Demo.cs"
+          jq -n --arg cwd "$proj" --arg f "$proj/src/Demo.cs" --rawfile c "$proj/src/Demo.cs" \
+            '{session_id:"ci-demo", cwd:$cwd, hook_event_name:"PostToolUse", tool_name:"Write", tool_input:{file_path:$f, content:$c}, tool_response:{type:"create"}}' \
+            | CLAUDE_PROJECT_DIR="$proj" "$bbx" hook PostToolUse
+          "$bbx" blame "$proj/src/Demo.cs" --json
+          xvfb-run -a node out/test/runIntegration.js "$proj" "$proj/src/Demo.cs" "$bbx"
       - uses: actions/upload-artifact@v4
         with:
           name: vsix
