@@ -106,6 +106,9 @@ jobs:
           PASSED: ${{ steps.stale.outputs.passed }}
         run: |
           set -euo pipefail
+          jq '.findings' "$REPORT"
           test "$PASSED" = false
           test "$(jq -r '[.findings[] | select(.rule == "fresh" and .level == "fail")] | length' "$REPORT")" = 1
-          grep -q '### ✖ bbx check failed (fresh)' "$GITHUB_STEP_SUMMARY" || { cat "$GITHUB_STEP_SUMMARY"; exit 1; }
+          # the comment / job summary body the action wrote next to the report
+          grep -q '### ✖ bbx check failed (fresh)' "$(dirname "$REPORT")/comment.md"
+          grep -q '<!-- bbx-flight-report -->' "$(dirname "$REPORT")/comment.md"

@@ -162,7 +162,7 @@ runs:
         PR: ${{ github.event.pull_request.number }}
         ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
       run: |
-        set -uo pipefail
+        set +e -uo pipefail # a failed comment (fork PR, no permission) must not fail the job
         body="$OUT/comment.md"
         {
           echo "<!-- bbx-flight-report -->"
