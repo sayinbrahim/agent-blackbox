@@ -315,6 +315,49 @@ public static class Readers
         return sb.ToString();
     }
 
+    public static int Rtm(string dir, CheckOptions options, string format, string? output, TextWriter o)
+    {
+        var root = HookRecorder.FindRoot(dir) ?? throw new InvalidOperationException("No .blackbox/ found. Run 'bbx init' first.");
+        var config = BlackboxConfig.Load(Path.Combine(root, HookRecorder.DirName, "config.json"));
+        var report = Blackbox.Core.Rtm.Build(root, config, options);
+        byte[] bytes = format switch
+        {
+            "md" => Encoding.UTF8.GetBytes(Blackbox.Core.Rtm.Markdown(report)),
+            "csv" => Blackbox.Core.Rtm.Csv(report),
+            "json" => Encoding.UTF8.GetBytes(Blackbox.Core.Rtm.Json(report).ToJsonString() + "\n"),
+            _ => throw new InvalidOperationException($"Unknown --format '{format}'. Use md, csv or json."),
+        };
+        Emit(bytes, output, o);
+        return 0;
+    }
+
+    public static int Export(string dir, string format, AgentTraceOptions options, string? output, TextWriter o)
+    {
+        if (format != "agent-trace")
+        {
+            throw new InvalidOperationException($"Unknown --format '{format}'. Use agent-trace.");
+        }
+        var root = HookRecorder.FindRoot(dir) ?? throw new InvalidOperationException("No .blackbox/ found. Run 'bbx init' first.");
+        var config = BlackboxConfig.Load(Path.Combine(root, HookRecorder.DirName, "config.json"));
+        Emit(Encoding.UTF8.GetBytes(AgentTrace.Export(root, config, options, Program.Version, DateTimeOffset.UtcNow).ToJsonString() + "\n"), output, o);
+        return 0;
+    }
+
+    /// <summary>A file gets the bytes as they are (the CSV keeps its BOM for Excel); stdout gets the text without a BOM.</summary>
+    private static void Emit(byte[] bytes, string? output, TextWriter o)
+    {
+        if (output is null)
+        {
+            var bom = new UTF8Encoding(true).GetPreamble();
+            o.Write(Encoding.UTF8.GetString(bytes.AsSpan().StartsWith(bom) ? bytes[bom.Length..] : bytes));
+        }
+        else
+        {
+            File.WriteAllBytes(output, bytes);
+            o.WriteLine($"Wrote {output}");
+        }
+    }
+
     public static int Summarize(string dir, string? session, TextWriter o)
     {
         var (root, config, sessions) = Open(dir);
