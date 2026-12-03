@@ -113,14 +113,43 @@ What the rules show, and what they don't:
 
 **Evidence in CI without committing raw logs.** New installs keep `.blackbox/sessions/` out of git. At the end of every session bbx writes a summary to `.blackbox/summaries/<session>.json`: files and their hashes, requirement IDs, test runs (the test call only), the verification state, guard blocks and the chain head. It has no prompt text. Commit the summaries and CI can run the check. A summary can be edited by hand and can't be verified without its raw log: `bbx verify --summary`, where the log exists, says whether they agree. Installs from before 0.4 keep committing raw logs as before.
 
-The GitHub Action downloads the native binary (no .NET needed), checks only what a pull request adds, and puts the result in the job summary:
+### CI and pull requests
+
+The GitHub Action runs `bbx check` on what a pull request changes and keeps one flight-report comment on the PR up to date: pass or fail, the sessions behind the change with their requirement IDs, verification and guard blocks, the rule results, and the RTM in a fold-out. The same report goes to the job summary, and the Markdown, JSON, RTM and (where raw logs exist) HTML reports are uploaded as an artifact.
 
 ```yaml
-- uses: actions/checkout@v4
-- uses: sayinbrahim/agent-blackbox@v0.3.0
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  blackbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: sayinbrahim/agent-blackbox@v0.4
+        with:
+          fail-on-check: true
 ```
 
-Inputs: `require-trace` and `require-tests` (the 0.2-0.3 flags; they make the requirement and tests rules fail), `base` (defaults to the pull request's base branch), `version`, `bbx-path` and `working-directory`. It runs on Linux, macOS and Windows runners. Without the action, install the tool and run the same command:
+It downloads the native bbx for the runner (Linux x64, macOS, Windows x64; no .NET needed) from the release that matches the action's tag, and checks it against the release's `SHA256SUMS` before running it. Releases before 0.4.0 have no checksum file, so the action needs 0.4.0 or later (or `bbx-path`).
+
+| Input | Default | |
+|---|---|---|
+| `fail-on-check` | `true` | Fail the job when a rule fails. |
+| `comment` | `true` | Keep the PR comment (found by a hidden marker, written by `github-actions[bot]`). |
+| `report-artifact` | `true` | Upload the reports. |
+| `rtm` | `true` | Include the requirements traceability matrix. |
+| `base`, `head` | the PR's base and head commits | The range to check. Outside a PR: every recorded session. |
+| `version`, `bbx-path`, `working-directory`, `token` | | Which bbx, where `.blackbox/` is, which token. |
+| `require-trace`, `require-tests` | | The 0.2-0.3 flags; they make the requirement and tests rules fail. |
+
+Outputs: `passed` and `report` (the JSON report's path).
+
+Use `on: pull_request`, **not `pull_request_target`**: the latter runs with write access on code from a fork. On a fork's pull request the token is read-only, so the action can't comment; it writes the report to the job summary and doesn't fail for that. What goes into the comment is escaped: paths, commands, branch names and requirement IDs are repository content, so they are cut to 120 characters, shown as code or with Markdown and HTML neutralized, and `@mentions` are broken. The comment never contains a diff or prompt text.
+
+Without the action, install the tool and run the same command:
 
 ```yaml
 - uses: actions/checkout@v4
@@ -130,7 +159,7 @@ Inputs: `require-trace` and `require-tests` (the 0.2-0.3 flags; they make the re
   with:
     dotnet-version: 10.0.x
 - run: dotnet tool install -g AgentBlackbox
-- run: bbx check --base origin/${{ github.base_ref }}
+- run: bbx check --base origin/${{ github.base_ref }} --format md >> "$GITHUB_STEP_SUMMARY"
 ```
 
 This repository checks itself the same way. `bbx check --base v0.1.2` on the branch that added this check, with the session that built it on the machine (raw logs, so evidence `raw`): 51 changed files, 1 session, `VERIFIED`, no failing rule, one requirement warning. Files the agent wrote with shell commands showed up as `none`, as they should.
@@ -141,8 +170,8 @@ This repository checks itself the same way. `bbx check --base v0.1.2` on the bra
 
 | Requirement | Sessions | Files changed | Test evidence | Status | Commits |
 |---|---|---|---|---|---|
-| HLR-7 | 0eec7f08, 2db1eb5d | src/Orders/OrderService.cs, tests/Orders.Tests/OrderServiceTests.cs | `dotnet test tests/Orders.Tests 2>&1` 3 passed @ 13:01 | VERIFIED | a21ca24 |
-| ORD-12 | 0eec7f08, 2db1eb5d | src/Orders/OrderService.cs, tests/Orders.Tests/OrderServiceTests.cs | `dotnet test tests/Orders.Tests 2>&1` 3 passed @ 13:01 | VERIFIED | a21ca24 |
+| HLR-7 | `0eec7f08`, `2db1eb5d` | `src/Orders/OrderService.cs`, `tests/Orders.Tests/OrderServiceTests.cs` | dotnet test tests/Orders.Tests 2&gt;&amp;1: 3 passed \(13:01\) | VERIFIED | `a21ca24` |
+| ORD-12 | `0eec7f08`, `2db1eb5d` | `src/Orders/OrderService.cs`, `tests/Orders.Tests/OrderServiceTests.cs` | dotnet test tests/Orders.Tests 2&gt;&amp;1: 3 passed \(13:01\) | VERIFIED | `a21ca24` |
 
 That is [docs/flight-reports/rtm.md](docs/flight-reports/rtm.md) ([CSV](docs/flight-reports/rtm.csv)), from real Claude Code sessions in the demo project: one session wrote the retry change, a later one the test, and the commit message named both IDs. Status is the weakest verification among the sessions. AI changes that trace to no ID are listed below the table. `--format csv` writes UTF-8 with a BOM, so Excel opens it directly; `--format json` is for tools.
 

@@ -16,6 +16,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - `bbx rtm`: requirements traceability matrix (Markdown, CSV with BOM for Excel, JSON), one row per requirement ID with sessions, files, test evidence, weakest verification status and commits, plus AI changes without a requirement.
 - `bbx export --format agent-trace`: an Agent Trace 0.1 record (agent-trace.dev) of the lines bbx attributes to recorded agent edits, with bbx's verification state under `metadata["dev.agent-blackbox"]`; validated against the published schema in CI.
 
+- GitHub Action: a sticky flight-report comment on the pull request (check result, sessions, requirement IDs, verification, guard blocks, RTM), the same report in the job summary, a report artifact, `passed` and `report` outputs, and inputs `fail-on-check`, `comment`, `report-artifact`, `rtm`, `head`, `token`. It verifies the downloaded binary against the release's `SHA256SUMS`. Fork pull requests get the job summary only.
+- Releases include `SHA256SUMS` for the binaries and the `.vsix`.
+- `MarkdownEscape`: repository content in Markdown output (check, RTM, PR comment) is cut to 120 characters, shown as code or neutralized, with `@mentions` broken.
+
 ### Changed
 - `dotnet test` summaries are read in any language (Turkish "Başarılı! - Başarısız: 0, Başarılı: 3, …" included), so test counts and the 0-test rule work on non-English machines.
 - When several sessions wrote the same committed content, `bbx check` attributes the change to the last of them.
