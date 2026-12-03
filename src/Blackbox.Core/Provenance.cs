@@ -135,7 +135,7 @@ public static class Investigator
     }
 
     /// <summary>Hashes of the committed blob, as stored (LF) and with CRLF, since agent edits hash the working-tree bytes.</summary>
-    private static HashSet<string> BlobHashes(string root, string sha, string file)
+    internal static HashSet<string> BlobHashes(string root, string sha, string file)
     {
         var set = new HashSet<string>();
         byte[] blob;

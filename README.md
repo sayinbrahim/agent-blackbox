@@ -75,14 +75,15 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 |---|---|
 | `bbx init [--local] [--private] [--guard] [--agent <name>]` | Creates `.blackbox/` and merges hooks into `.claude/settings.json` (`--local`: `settings.local.json` with this binary's absolute path). Keeps existing settings, backs them up first, and does nothing the second time. `--guard` also turns on the Stop gate and the pre-flight guard. `--agent codex\|cursor\|copilot` writes that agent's hook config instead (experimental, see below). |
 | `bbx init --uninstall` | Removes the bbx hooks. Leaves `.blackbox/` alone. |
-| `bbx verify` | Recomputes every hash chain and checks the chain heads anchored in git commits. Exit code 1 if a record was edited, deleted or reordered, or a log no longer matches its anchor. |
+| `bbx verify [--summary]` | Recomputes every hash chain and checks the chain heads anchored in git commits. Exit code 1 if a record was edited, deleted or reordered, or a log no longer matches its anchor. `--summary` also checks each evidence summary against its log. |
 | `bbx anchor [--install-hook [--local]]` | Prints `Blackbox-Head` trailers for the staged session logs, or installs the git hook that adds them to every commit. |
 | `bbx sessions` | Lists sessions with duration, prompts, tool calls, files, chain status and verification state. |
 | `bbx timeline [session]` | Prompts and the actions they led to, with failures and warnings. Honors `NO_COLOR`. |
 | `bbx blame <file>[:line] [--json]` | AI/human split for a file, or the session, prompt and tool behind a single line. `--json` lists the AI-written lines for editors. |
 | `bbx report [session] [--format html\|md] [-o file]` | Single-file HTML incident report (no scripts, works offline), or Markdown for a PR description. |
 | `bbx investigate --commit <sha>` | The recorded sessions behind a commit, with the prompts, the build and test evidence at commit time, and any changed files that no session explains. |
-| `bbx check [--require-trace <regex>] [--require-tests] [--base <ref>]` | CI gate for AI-written code. Exit code 1 when a rule fails or a session log fails chain verification. See below. |
+| `bbx check [--base <ref>] [--head <ref>] [--format text\|md\|json] [-o file]` | CI gate: requirement IDs, fresh test evidence and recorded changes, by the rules in `config.json`. Exit code 0 passed, 1 a rule failed, 2 usage error. See below. |
+| `bbx summarize [session]` | Writes prompt-free evidence summaries to `.blackbox/summaries/` for CI. Also done at every session end. |
 | `bbx hook <event> [--agent <name>]` | Called by the agent. Always exits 0 and prints nothing, so the recorder can't break the agent. The one exception is the opt-in Stop gate (below). |
 | `bbx guard [--agent <name>]` | Called by the agent before a tool runs, when the guard is installed. Exit code 2 blocks the call and tells the agent why. Any error allows the call. |
 
@@ -90,24 +91,34 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 
 ### `bbx check` in CI
 
-`bbx check` looks at the lines `bbx blame` attributes to the agent and holds them to two optional rules:
+`bbx check --base origin/main` looks at what changed since the branch left `main`, finds the recorded sessions behind each changed file (`exact` when a session's last edit is the committed content, `likely` when a session edited it since the base), and applies four rules:
 
-- `--require-trace "REQ-\d+"`: each AI line has to come from a session whose prompts, up to that edit, mention a requirement ID. Failures read "Untraced AI code: 3 files (no requirement link)". If prompts are stored as hashes, the check says so instead of guessing.
-- `--require-tests`: each session that changed source with AI code has to have run a test command or changed a test file.
+| Rule | Default | Fails when |
+|---|---|---|
+| `fresh` | `fail` | A session behind the change ended STALE or FAILED. |
+| `requirement` | `warn` | No requirement ID in the prompts behind a file, in the session's branch name, or in the commits that changed it. |
+| `tests` | `warn` | The agent changed a source file and no passing test run (with at least `verification.min_tests` tests) came after its last edit. Touching a test file doesn't count. |
+| `unrecorded` | `off` | A changed source file matches no recorded agent edit. |
 
-The rules apply to source files; docs (`*.md`, `docs/**`) are listed but not judged. `--base origin/main` limits the check to lines added since the branch left `main`, which is what you want on a pull request:
+Each rule is `off`, `warn` or `fail` under `check` in `.blackbox/config.json`. Without `--base`, every recorded session is checked. `--format md` is for a pull request comment, `--format json` (schema 1, stable) for tools. A broken hash chain, or a summary that disagrees with its log, always fails.
+
+Requirement IDs come from `requirements.pattern`, by default `[A-Z][A-Z0-9]*-\d+(\.\d+)*`, which catches Jira-style `ORD-12` as well as `HLR-012` or `SRS-4.2.1`. It also catches things like `UTF-8`, so narrow it to your own prefixes (`"(ORD|HLR)-\d+"`). IDs are saved with each prompt even when `record_prompts` is `hash` or `off`, and shown next to the prompt in `timeline` and reports: `#2 · 15:40 [ORD-12] Make the retry count 5`.
+
+What the rules show, and what they don't:
+
+- The requirement rule checks that an ID was mentioned, not that the code meets the requirement.
+- `unrecorded` is not an accusation. Code people write is normal; the rule only says there is no recording for it. It is off by default and meant for teams that want every change on record. Changes made with shell tools (`sed`, a heredoc) also show as unrecorded: there is no edit to match.
+
+**Evidence in CI without committing raw logs.** New installs keep `.blackbox/sessions/` out of git. At the end of every session bbx writes a summary to `.blackbox/summaries/<session>.json`: files and their hashes, requirement IDs, test runs (the test call only), the verification state, guard blocks and the chain head. It has no prompt text. Commit the summaries and CI can run the check. A summary can be edited by hand and can't be verified without its raw log: `bbx verify --summary`, where the log exists, says whether they agree. Installs from before 0.4 keep committing raw logs as before.
 
 The GitHub Action downloads the native binary (no .NET needed), checks only what a pull request adds, and puts the result in the job summary:
 
 ```yaml
 - uses: actions/checkout@v4
 - uses: sayinbrahim/agent-blackbox@v0.3.0
-  with:
-    require-trace: "REQ-\d+"
-    require-tests: "true"
 ```
 
-Inputs: `require-trace`, `require-tests`, `base` (defaults to the pull request's base branch), `version`, `bbx-path` and `working-directory`. It runs on Linux, macOS and Windows runners. Without the action, install the tool and run the same command:
+Inputs: `require-trace` and `require-tests` (the 0.2-0.3 flags; they make the requirement and tests rules fail), `base` (defaults to the pull request's base branch), `version`, `bbx-path` and `working-directory`. It runs on Linux, macOS and Windows runners. Without the action, install the tool and run the same command:
 
 ```yaml
 - uses: actions/checkout@v4
@@ -117,10 +128,10 @@ Inputs: `require-trace`, `require-tests`, `base` (defaults to the pull request's
   with:
     dotnet-version: 10.0.x
 - run: dotnet tool install -g AgentBlackbox
-- run: bbx check --base origin/${{ github.base_ref }} --require-trace "REQ-\d+" --require-tests
+- run: bbx check --base origin/${{ github.base_ref }}
 ```
 
-The check can only see what was recorded. Code from a session nobody recorded counts as human, so pair it with `.blackbox/` committed in the repository.
+This repository checks itself the same way. `bbx check --base v0.1.2` on the branch that added this check, with the session that built it on the machine (raw logs, so evidence `raw`): 51 changed files, 1 session, `VERIFIED`, no failing rule, one requirement warning. Files the agent wrote with shell commands showed up as `none`, as they should.
 
 ### Other agents (experimental)
 

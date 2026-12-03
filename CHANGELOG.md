@@ -9,7 +9,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - `.blackbox/state/<session>.json`: a cache of the verification state for the gate, updated on each append and rebuilt from the log when it doesn't match. `bbx init` adds `state/` to `.blackbox/.gitignore`.
 - Verification state `PARTIAL` for filtered test runs (`--filter`, `-k`, `-t`, `--testNamePattern`); `verification.filtered_runs: "full"` counts them as full runs.
 
+- `bbx check` rebuilt around rules in `config.json`: `fresh` (default fail), `requirement` (warn), `tests` (warn; needs a passing run after the last edit, a touched test file no longer counts) and `unrecorded` (off). New `--head`, `--format text|md|json` (schema 1) and `-o`; exit code 2 for usage errors. `--require-trace` and `--require-tests` still work and make their rules fail.
+- Requirement IDs from prompts, branch names and commit messages (`requirements.pattern`, default `[A-Z][A-Z0-9]*-\d+(\.\d+)*`), saved with each prompt even when prompts are hashed or off, and shown in `timeline` and reports.
+- Evidence summaries in `.blackbox/summaries/` (written at session end and by `bbx summarize`): prompt-free, for CI. `bbx verify --summary` checks them against their logs. New installs keep `.blackbox/sessions/` out of git and commit summaries instead; existing installs keep committing raw logs.
+
 ### Changed
+- Test, build and delete commands are recognized only where a simple command starts with them; `echo dotnet test`, quoted text and heredoc bodies no longer count as test runs.
+- `bbx check` no longer works line by line from `bbx blame`; it matches changed files to sessions (exact or likely) and judges the sessions' evidence.
 - A passing test run that executed fewer than `verification.min_tests` tests (default 1), including "No test matches the given testcase filter", is no longer counted as verification.
 - The golden rule now reads: the recorder never brings the aircraft down; the guard is opt-in, fail-open, and only speaks on Stop.
 - Releases attach the VS Code extension (`agent-blackbox-<version>.vsix`) and publish it to the VS Code Marketplace and Open VSX when their tokens are configured.

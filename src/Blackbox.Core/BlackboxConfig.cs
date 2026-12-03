@@ -25,6 +25,35 @@ public sealed class BlackboxConfig
     /// <summary>verification.filtered_runs: "partial" (default) marks --filter/-k/-t runs PARTIAL; "full" counts them as full runs.</summary>
     public string FilteredRuns { get; init; } = "partial";
 
+    /// <summary>requirements.pattern: requirement IDs in prompts, branch names and commit messages.</summary>
+    public string RequirementPattern { get; set; } = RequirementExtractor.DefaultPattern;
+
+    /// <summary>requirements.sources: where IDs count from (prompt, branch, commit).</summary>
+    public IReadOnlyList<string> RequirementSources { get; init; } = ["prompt", "branch", "commit"];
+
+    /// <summary>check.{fresh,requirement,tests,unrecorded}: off, warn or fail. Missing means the default.</summary>
+    public Dictionary<string, string> CheckRules { get; init; } = [];
+
+    /// <summary>check.test_paths: globs for test files, on top of the naming convention.</summary>
+    public IReadOnlyList<string> TestPaths { get; init; } = DefaultTestPaths;
+
+    public static readonly string[] DefaultTestPaths = ["tests/**", "**/*Tests/**", "**/*.test.*", "**/*_test.*"];
+
+    private Regex[]? _tests;
+
+    public bool IsTestPath(string relativePath)
+    {
+        _tests ??= [.. TestPaths.Select(Glob.ToRegex)];
+        return _tests.Any(r => r.IsMatch(relativePath));
+    }
+
+    public BlackboxConfig WithRequirementPattern(string pattern)
+    {
+        var c = (BlackboxConfig)MemberwiseClone();
+        c.RequirementPattern = pattern;
+        return c;
+    }
+
     /// <summary>The raw "guard" section. Parsed by Guard.Rules, so a bad guard rule never stops the recorder.</summary>
     public JsonNode? Guard { get; init; }
 
@@ -55,7 +84,10 @@ public sealed class BlackboxConfig
           "commands": { "test": [], "build": [] },
           "freshness": { "exclude": ["*.md", "docs/**"] },
           "guard": { "stop_gate": "off", "stop_gate_on_unverified": false, "max_blocks_per_change": 2, "disable": [], "rules": [] },
-          "verification": { "min_tests": 1, "filtered_runs": "partial" }
+          "verification": { "min_tests": 1, "filtered_runs": "partial" },
+          "requirements": { "pattern": "[A-Z][A-Z0-9]*-\\d+(\\.\\d+)*", "sources": ["prompt", "branch", "commit"] },
+          "check": { "fresh": "fail", "requirement": "warn", "tests": "warn", "unrecorded": "off", "test_paths": ["tests/**", "**/*Tests/**", "**/*.test.*", "**/*_test.*"] },
+          "storage": { "commit_summaries": true, "commit_raw_sessions": false }
         }
 
         """;
@@ -87,6 +119,12 @@ public sealed class BlackboxConfig
             BuildCommands = Strings(root["commands"]?["build"]) ?? [],
             NonSourcePaths = Strings(root["freshness"]?["exclude"]) ?? DefaultNonSourcePaths,
             Guard = root["guard"],
+            RequirementPattern = root["requirements"]?["pattern"] is JsonValue rp && rp.TryGetValue<string>(out var pattern) ? pattern : RequirementExtractor.DefaultPattern,
+            RequirementSources = Strings(root["requirements"]?["sources"]) ?? ["prompt", "branch", "commit"],
+            CheckRules = root["check"] is JsonObject check
+                ? check.Where(kv => kv.Value is JsonValue v && v.TryGetValue<string>(out _)).ToDictionary(kv => kv.Key, kv => kv.Value!.GetValue<string>())
+                : [],
+            TestPaths = Strings(root["check"]?["test_paths"]) ?? DefaultTestPaths,
             MinTests = root["verification"]?["min_tests"] is JsonValue mt && mt.TryGetValue<int>(out var n) && n >= 0 ? n : 1,
             FilteredRuns = root["verification"]?["filtered_runs"] is JsonValue fr && fr.TryGetValue<string>(out var f) && f == "full" ? "full" : "partial",
         };

@@ -36,6 +36,20 @@ public static class Program
         return i >= 0 && i + 1 < args.Length ? args[i + 1] : AgentAdapter.ClaudeCode;
     }
 
+    /// <summary>bbx check exit codes: 0 passed, 1 a rule failed, 2 a usage error (no .blackbox, bad ref, bad pattern).</summary>
+    private static int CheckExit(Func<int> run)
+    {
+        try
+        {
+            return run();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 2;
+        }
+    }
+
     /// <summary>Runs a read command, turning expected failures (no .blackbox, unknown session, git errors) into a message and exit code 1.</summary>
     private static int Guard(Func<int> run)
     {
@@ -227,8 +241,9 @@ public static class Program
         }));
         root.Subcommands.Add(init);
 
-        var verify = new Command("verify", "Recompute the hash chain of every session and check the chain heads anchored in git commits. Exit code 1 on any mismatch.");
-        verify.SetAction(_ => Verify(Environment.CurrentDirectory));
+        var verifySummary = new Option<bool>("--summary") { Description = "Also check that each evidence summary matches its session log." };
+        var verify = new Command("verify", "Recompute the hash chain of every session and check the chain heads anchored in git commits. Exit code 1 on any mismatch.") { verifySummary };
+        verify.SetAction(r => Verify(Environment.CurrentDirectory, r.GetValue(verifySummary)));
         root.Subcommands.Add(verify);
 
         var messageFile = new Option<string?>("--message-file") { Description = "Add Blackbox-Head trailers to this commit message file (used by the git hook). Always exits 0." };
@@ -270,12 +285,23 @@ public static class Program
         investigate.SetAction(r => Guard(() => Readers.Investigate(Environment.CurrentDirectory, r.GetValue(commit)!, r.GetValue(invOutput), Console.Out)));
         root.Subcommands.Add(investigate);
 
-        var requireTrace = new Option<string?>("--require-trace") { Description = "Regex for requirement IDs (e.g. \"REQ-\\d+\"). Every AI line must come from a session whose prompts, up to that edit, contain one." };
-        var requireTests = new Option<bool>("--require-tests") { Description = "Every session that changed source with AI code must have run tests or changed a test file." };
-        var baseRef = new Option<string?>("--base") { Description = "Only check lines added since the merge base with this ref (e.g. origin/main). Needs full git history." };
-        var check = new Command("check", "CI gate: check AI-written code against traceability and test rules. Exit code 1 on failure.") { requireTrace, requireTests, baseRef };
-        check.SetAction(r => Guard(() => Readers.Check(Environment.CurrentDirectory, r.GetValue(requireTrace), r.GetValue(requireTests), r.GetValue(baseRef), Console.Out, Ansi.Auto())));
+        var baseRef = new Option<string?>("--base") { Description = "Check what changed since the merge base with this ref (e.g. origin/main). Needs full git history. Default: every recorded session." };
+        var headRef = new Option<string>("--head") { Description = "The end of the range. Default: HEAD.", DefaultValueFactory = _ => "HEAD" };
+        var checkFormat = new Option<string>("--format") { Description = "text (default), md (for a pull request) or json (schema 1, for tools).", DefaultValueFactory = _ => "text" };
+        var checkOutput = new Option<string?>("--output", "-o") { Description = "Write to this file instead of stdout." };
+        var requireTrace = new Option<string?>("--require-trace") { Description = "Legacy (0.2-0.3): requirement ID regex; makes the requirement rule fail." };
+        var requireTests = new Option<bool>("--require-tests") { Description = "Legacy (0.2-0.3): makes the tests rule fail." };
+        var check = new Command("check", "CI gate: requirement IDs, fresh test evidence and recorded changes, by the rules in config.json. Exit code 0 passed, 1 a rule failed, 2 usage error.")
+            { baseRef, headRef, checkFormat, checkOutput, requireTrace, requireTests };
+        check.SetAction(r => CheckExit(() => Readers.Check(Environment.CurrentDirectory,
+            new CheckOptions(r.GetValue(baseRef), r.GetValue(headRef)!, r.GetValue(requireTrace), r.GetValue(requireTests)),
+            r.GetValue(checkFormat)!, r.GetValue(checkOutput), Console.Out, Ansi.Auto())));
         root.Subcommands.Add(check);
+
+        var summarizeSession = SessionArg();
+        var summarize = new Command("summarize", "Write evidence summaries (.blackbox/summaries/<session>.json, no prompt text) for CI. Default: every session.") { summarizeSession };
+        summarize.SetAction(r => Guard(() => Readers.Summarize(Environment.CurrentDirectory, r.GetValue(summarizeSession), Console.Out)));
+        root.Subcommands.Add(summarize);
 
         var hook = new Command("hook","Record one Claude Code hook event from stdin (called by Claude Code).") { new Argument<string>("event") };
         root.Subcommands.Add(hook); // listed for --help; handled by the fast path in Main
@@ -286,7 +312,7 @@ public static class Program
         return root;
     }
 
-    public static int Verify(string dir)
+    public static int Verify(string dir, bool summaries = false)
     {
         var root = HookRecorder.FindRoot(dir);
         if (root is null)
@@ -317,7 +343,21 @@ public static class Program
             : mismatched.Count == 0
                 ? $"{anchors.Count} anchored chain head(s) in git history match the session logs."
                 : $"{mismatched.Count} of {anchors.Count} anchored chain head(s) no longer match: the logs were changed after those commits.");
-        return broken == 0 && mismatched.Count == 0 ? 0 : 1;
+        var badSummaries = 0;
+        if (summaries)
+        {
+            var logs = SessionLog.LoadAll(root).ToDictionary(l => SessionStore.SafeId(l.Id), StringComparer.Ordinal);
+            var all = Summaries.Load(root);
+            foreach (var s in all)
+            {
+                var id = SessionStore.SafeId(s.S("session"));
+                var problem = logs.TryGetValue(id, out var log) ? Summaries.Verify(s, log) : "no session log here to check it against";
+                Console.WriteLine(problem is null ? $"OK    Summary {id}" : $"{(log is null ? "SKIP" : "FAIL")}  Summary {id}: {problem}");
+                badSummaries += problem is not null && log is not null ? 1 : 0;
+            }
+            Console.WriteLine($"{all.Count} summary(ies) checked, {badSummaries} disagree with their logs.");
+        }
+        return broken == 0 && mismatched.Count == 0 && badSummaries == 0 ? 0 : 1;
     }
 
     public static int Anchor(string dir, string? messageFile, bool installHook, bool local)
