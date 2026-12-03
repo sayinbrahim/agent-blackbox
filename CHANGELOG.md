@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-03
+
+### Changed
+- The NuGet package ships a plain-Markdown README (`docs/NUGET.md`); nuget.org showed the previous README's HTML as raw text.
+- New NuGet package description.
+
 ## [0.4.0] - 2026-12-03
 
 This is the release brief v5 called v0.2.0; 0.2.1 and 0.3.0 had already shipped, so it is numbered 0.4.0. Positioning: requirement-to-test traceability for AI-written code.
