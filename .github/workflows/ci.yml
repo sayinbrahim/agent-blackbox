@@ -75,6 +75,14 @@ jobs:
             | CLAUDE_PROJECT_DIR="$proj" "$bbx" hook PostToolUse
           "$bbx" blame "$proj/src/Demo.cs" --json
           xvfb-run -a node out/test/runIntegration.js "$proj" "$proj/src/Demo.cs" "$bbx"
+      # The Agent Trace export of that recording must pass the spec's published JSON Schema (fetched live, not vendored).
+      - name: Agent Trace export validates against the published schema
+        run: |
+          set -euo pipefail
+          proj="$RUNNER_TEMP/demo"
+          (cd "$proj" && git add -A && git -c user.email=ci@example.com -c user.name=ci commit -qm demo && "$GITHUB_WORKSPACE/out-bbx/bbx" export --format agent-trace -o "$RUNNER_TEMP/trace.json")
+          curl -fsSL https://agent-trace.dev/schemas/v1/trace-record.json -o "$RUNNER_TEMP/trace-schema.json"
+          npx --yes -p ajv-cli@5.0.0 -p ajv-formats@3.0.1 ajv validate --spec=draft2020 --strict=false -c ajv-formats -s "$RUNNER_TEMP/trace-schema.json" -d "$RUNNER_TEMP/trace.json"
       - uses: actions/upload-artifact@v4
         with:
           name: vsix
