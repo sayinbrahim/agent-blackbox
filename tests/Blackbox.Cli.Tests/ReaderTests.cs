@@ -39,6 +39,7 @@ public class ReaderTests
         var md = Run(w => Readers.Check(p.Root, new CheckOptions(null), "md", null, w, NoColor), expectedExit: 1);
         Assert.StartsWith("### ✖ bbx check failed (fresh)", md);
         Assert.Contains("| `sess-000` | 1 |  | STALE | 0 |", md);
+        Assert.Contains("- ⚠ warn · `requirement`: `src/Order.cs`: no requirement ID", md);
 
         var json = System.Text.Json.Nodes.JsonNode.Parse(Run(w => Readers.Check(p.Root, new CheckOptions(null), "json", null, w, NoColor), expectedExit: 1))!;
         Assert.False(json["passed"]!.GetValue<bool>());
