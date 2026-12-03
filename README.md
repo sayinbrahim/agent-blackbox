@@ -83,6 +83,8 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 | `bbx report [session] [--format html\|md] [-o file]` | Single-file HTML incident report (no scripts, works offline), or Markdown for a PR description. |
 | `bbx investigate --commit <sha>` | The recorded sessions behind a commit, with the prompts, the build and test evidence at commit time, and any changed files that no session explains. |
 | `bbx check [--base <ref>] [--head <ref>] [--format text\|md\|json] [-o file]` | CI gate: requirement IDs, fresh test evidence and recorded changes, by the rules in `config.json`. Exit code 0 passed, 1 a rule failed, 2 usage error. See below. |
+| `bbx rtm [--base <ref>] [--head <ref>] [--format md\|csv\|json] [-o file]` | Requirements traceability matrix: each requirement ID with its sessions, files, test evidence, status and commits. CSV opens in Excel. |
+| `bbx export --format agent-trace [--session <id>] [--base <ref>] [-o file]` | An [Agent Trace](https://agent-trace.dev/) record of the lines bbx attributes to the agent. See [docs/AGENT-TRACE.md](docs/AGENT-TRACE.md). |
 | `bbx summarize [session]` | Writes prompt-free evidence summaries to `.blackbox/summaries/` for CI. Also done at every session end. |
 | `bbx hook <event> [--agent <name>]` | Called by the agent. Always exits 0 and prints nothing, so the recorder can't break the agent. The one exception is the opt-in Stop gate (below). |
 | `bbx guard [--agent <name>]` | Called by the agent before a tool runs, when the guard is installed. Exit code 2 blocks the call and tells the agent why. Any error allows the call. |
@@ -132,6 +134,21 @@ Inputs: `require-trace` and `require-tests` (the 0.2-0.3 flags; they make the re
 ```
 
 This repository checks itself the same way. `bbx check --base v0.1.2` on the branch that added this check, with the session that built it on the machine (raw logs, so evidence `raw`): 51 changed files, 1 session, `VERIFIED`, no failing rule, one requirement warning. Files the agent wrote with shell commands showed up as `none`, as they should.
+
+### Traceability (RTM)
+
+`bbx rtm` turns the same evidence `bbx check` uses into a requirements traceability matrix, one row per requirement ID:
+
+| Requirement | Sessions | Files changed | Test evidence | Status | Commits |
+|---|---|---|---|---|---|
+| HLR-7 | 0eec7f08, 2db1eb5d | src/Orders/OrderService.cs, tests/Orders.Tests/OrderServiceTests.cs | `dotnet test tests/Orders.Tests 2>&1` 3 passed @ 13:01 | VERIFIED | a21ca24 |
+| ORD-12 | 0eec7f08, 2db1eb5d | src/Orders/OrderService.cs, tests/Orders.Tests/OrderServiceTests.cs | `dotnet test tests/Orders.Tests 2>&1` 3 passed @ 13:01 | VERIFIED | a21ca24 |
+
+That is [docs/flight-reports/rtm.md](docs/flight-reports/rtm.md) ([CSV](docs/flight-reports/rtm.csv)), from real Claude Code sessions in the demo project: one session wrote the retry change, a later one the test, and the commit message named both IDs. Status is the weakest verification among the sessions. AI changes that trace to no ID are listed below the table. `--format csv` writes UTF-8 with a BOM, so Excel opens it directly; `--format json` is for tools.
+
+This matrix links requirement IDs to recorded AI activity and test evidence. It is not a DO-178C trace matrix and does not show that requirements are met.
+
+bbx records evidence; attribution tools like Git AI record authorship. Both speak Agent Trace: `bbx export --format agent-trace` writes the lines bbx attributes to the agent as an [Agent Trace](https://agent-trace.dev/) record, validated against the spec's published schema in CI ([details](docs/AGENT-TRACE.md)).
 
 ### Other agents (experimental)
 
