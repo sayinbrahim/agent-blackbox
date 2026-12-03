@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
+This is the release brief v5 called v0.2.0; 0.2.1 and 0.3.0 had already shipped, so it is numbered 0.4.0. Positioning: requirement-to-test traceability for AI-written code.
+
 ### Added
 - Stop gate: with `guard.stop_gate: "block"` (`bbx init --guard`), a `Stop` whose recorded evidence is STALE or FAILED makes `bbx hook` print `{"decision":"block","reason":"..."}` (exit 0) so the agent runs the tests or explains why not. Off by default; `warn` mode records `GuardWarned` only; `max_blocks_per_change` (default 2) lets the agent through after N blocks since the last passing run (`GuardGaveUp`); `BBX_GUARD=off` turns all guarding off. Fail-open: any error means empty stdout. Blocks show in `timeline` (⛔) and in reports (`Guard: blocked 1×, agent ran tests, VERIFIED`).
 - `.blackbox/state/<session>.json`: a cache of the verification state for the gate, updated on each append and rebuilt from the log when it doesn't match. `bbx init` adds `state/` to `.blackbox/.gitignore`.
@@ -19,6 +23,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - GitHub Action: a sticky flight-report comment on the pull request (check result, sessions, requirement IDs, verification, guard blocks, RTM), the same report in the job summary, a report artifact, `passed` and `report` outputs, and inputs `fail-on-check`, `comment`, `report-artifact`, `rtm`, `head`, `token`. It verifies the downloaded binary against the release's `SHA256SUMS`. Fork pull requests get the job summary only.
 - Releases include `SHA256SUMS` for the binaries and the `.vsix`.
 - `MarkdownEscape`: repository content in Markdown output (check, RTM, PR comment) is cut to 120 characters, shown as code or neutralized, with `@mentions` broken.
+
+- Reports and timelines mark Stop-gate blocks with ⛔ and gate warnings with ⚠.
 
 ### Changed
 - `dotnet test` summaries are read in any language (Turkish "Başarılı! - Başarısız: 0, Başarılı: 3, …" included), so test counts and the 0-test rule work on non-English machines.

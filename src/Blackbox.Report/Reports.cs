@@ -19,6 +19,14 @@ internal static class Fmt
 
     public static bool Failed(JsonObject r) => r.Event() == "PostToolUseFailure" || r.Kind() == "ToolBlocked";
 
+    /// <summary>The mark before a record: ⛔ a Stop-gate block, ⚠ a gate warning or give-up, ✖ a failure, ✔ otherwise.</summary>
+    public static string Mark(JsonObject r) => r.Kind() switch
+    {
+        "GuardBlocked" => "⛔",
+        "GuardWarned" or "GuardGaveUp" => "⚠",
+        _ => Failed(r) ? "✖" : "✔",
+    };
+
     public static bool IsSystem(JsonObject r) => r.Kind() is "SessionStarted" or "SessionEnded" or "AgentStopped" || r.IsNotification();
 
     public const string Limits =
@@ -113,7 +121,7 @@ public static class HtmlReport
                 foreach (var r in g.Actions)
                 {
                     var failed = Fmt.Failed(r);
-                    var (dot, mark) = failed ? ("bad", "✖") : Fmt.IsSystem(r) ? ("sys", "·") : ("ok", "✔");
+                    var (dot, mark) = r.Kind() is "GuardBlocked" ? ("bad", "⛔") : r.Kind() is "GuardWarned" or "GuardGaveUp" ? ("bad", "⚠") : failed ? ("bad", "✖") : Fmt.IsSystem(r) ? ("sys", "·") : ("ok", "✔");
                     sb.Append($"<li class=\"{(failed ? "fail" : "")}\"><span class=\"t\">{SessionAnalysis.Clock(r)}</span><span class=\"dot {dot}\">{mark}</span><span class=\"d\">{E(SessionAnalysis.Describe(r))}</span></li>");
                 }
                 sb.Append("</ol>");
@@ -199,7 +207,7 @@ public static class MarkdownReport
                 : g.Resumed ? "**Session resumed**" : "**Before first prompt**").AppendLine();
             foreach (var r in g.Actions.Where(r => !Fmt.IsSystem(r)))
             {
-                sb.AppendLine($"- `{SessionAnalysis.Clock(r)}` {(Fmt.Failed(r) ? "✖" : "✔")} {SessionAnalysis.Describe(r)}");
+                sb.AppendLine($"- `{SessionAnalysis.Clock(r)}` {Fmt.Mark(r)} {SessionAnalysis.Describe(r)}");
             }
             sb.AppendLine();
         }
@@ -273,7 +281,7 @@ public static class MarkdownReport
             sb.AppendLine(evidence.Count == 0 ? "- Build/test evidence before the commit: none recorded" : "- Build/test evidence before the commit:");
             foreach (var r in evidence)
             {
-                sb.AppendLine($"  - `{SessionAnalysis.Clock(r)}` {(Fmt.Failed(r) ? "✖" : "✔")} {SessionAnalysis.Describe(r)}");
+                sb.AppendLine($"  - `{SessionAnalysis.Clock(r)}` {Fmt.Mark(r)} {SessionAnalysis.Describe(r)}");
             }
             sb.AppendLine();
         }

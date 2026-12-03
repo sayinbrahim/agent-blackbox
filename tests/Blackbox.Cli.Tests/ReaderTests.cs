@@ -255,3 +255,22 @@ public class TraceabilityCommandTests
         Assert.Throws<InvalidOperationException>(() => Readers.Export(p.Root, "spdx", new AgentTraceOptions(null, null, null), null, TextWriter.Null));
     }
 }
+
+public class GateMarkTests
+{
+    [Fact]
+    public void Reports_MarkAStopGateBlock()
+    {
+        using var p = new TempProject();
+        Installer.Install(p.Root, false, false, null);
+        new SessionBuilder(p).Start().Prompt("go").Edit("src/A.cs", "x").Test().Edit("src/A.cs", "y").Stop();
+        Blackbox.Core.StopGate.Run(p.Root, "sess-0001", new Blackbox.Core.BlackboxConfig { Guard = System.Text.Json.Nodes.JsonNode.Parse("""{ "stop_gate": "block" }""") }, "t", DateTimeOffset.UnixEpoch);
+
+        using var md = new StringWriter();
+        Readers.Report(p.Root, null, "md", null, md);
+        Assert.Contains("⛔ bbx stopped \"done\": STALE (1/2)", md.ToString());
+        var html = p.Path("r.html");
+        Readers.Report(p.Root, null, "html", html, TextWriter.Null);
+        Assert.Contains("⛔</span><span class=\"d\">bbx stopped", File.ReadAllText(html));
+    }
+}

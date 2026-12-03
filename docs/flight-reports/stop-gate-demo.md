@@ -17,7 +17,7 @@
 
 **#1 · 19:52:54** Run the tests with dotnet test and tell me the result in one line.
 
-- `19:53:09` ✔ Bash `dotnet test` (exit 0)
+- `19:53:09` ✔ Bash `dotnet test` (exit 0) · 2 passed, 0 failed, 0 skipped
 
 **Session resumed**
 
@@ -26,8 +26,8 @@
 
 - `19:53:20` ✔ Grep src/Orders/OrderService.cs
 - `19:53:23` ✔ Edit src/Orders/OrderService.cs (+1 -1)
-- `19:53:25` ✔ bbx stopped "done": STALE (1/2)
-- `19:53:36` ✔ Bash `dotnet test` (exit 0)
+- `19:53:25` ⛔ bbx stopped "done": STALE (1/2)
+- `19:53:36` ✔ Bash `dotnet test` (exit 0) · 2 passed, 0 failed, 0 skipped
 
 ### Anomalies
 
