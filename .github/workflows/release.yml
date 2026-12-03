@@ -225,7 +225,9 @@ jobs:
           set -euo pipefail
           bash scripts/release-notes.sh "$VERSION" > notes.md
           pre=""; [[ "$VERSION" == *-* ]] && pre="--prerelease"
-          gh release create "v$VERSION" artifacts/*.zip artifacts/*.tar.gz artifacts/*.vsix --title "v$VERSION" --notes-file notes.md $pre
+          # The GitHub Action checks downloads against this file and refuses a binary it can't verify.
+          (cd artifacts && sha256sum bbx-*.zip bbx-*.tar.gz agent-blackbox-*.vsix > SHA256SUMS && cat SHA256SUMS)
+          gh release create "v$VERSION" artifacts/*.zip artifacts/*.tar.gz artifacts/*.vsix artifacts/SHA256SUMS --title "v$VERSION" --notes-file notes.md $pre
       # Optional: each runs only when its token is set as a repository secret.
       - name: Publish to the VS Code Marketplace
         if: ${{ !contains(env.VERSION, '-') }}

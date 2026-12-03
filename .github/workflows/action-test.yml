@@ -1,0 +1,109 @@
+name: action-test
+
+# Runs action.yml (uses: ./) on a small fixture repository: a recorded, tested change must pass from evidence summaries alone,
+# and a change made after the last test run must fail the fresh rule.
+on:
+  pull_request:
+    paths: [action.yml, .github/workflows/action-test.yml, "src/**"]
+  push:
+    branches: [main]
+    paths: [action.yml, .github/workflows/action-test.yml, "src/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build src/Blackbox.Cli -c Release -o out-bbx
+
+      - name: Fixture repository with a recorded, tested change
+        id: fx
+        run: |
+          set -euo pipefail
+          bbx="$GITHUB_WORKSPACE/out-bbx/bbx"
+          proj="$GITHUB_WORKSPACE/fixture"; mkdir -p "$proj/src"; cd "$proj"
+          git init -q; git config user.email ci@example.com; git config user.name ci
+          "$bbx" init >/dev/null
+          echo fixture > README.md; git add -A; git commit -qm base
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          hook() { CLAUDE_PROJECT_DIR="$proj" "$bbx" hook "$1"; }
+          ev() { jq -n --arg cwd "$proj" "$@"; }
+          ev '{session_id:"fx-1", cwd:$cwd, hook_event_name:"SessionStart", source:"startup"}' | hook SessionStart
+          ev '{session_id:"fx-1", cwd:$cwd, hook_event_name:"UserPromptSubmit", prompt:"ORD-12 add the order type"}' | hook UserPromptSubmit
+          printf 'public class Order { }\n' > src/Order.cs
+          ev --arg f "$proj/src/Order.cs" --rawfile c src/Order.cs \
+            '{session_id:"fx-1", cwd:$cwd, hook_event_name:"PostToolUse", tool_name:"Write", tool_input:{file_path:$f, content:$c}, tool_response:{type:"create"}}' | hook PostToolUse
+          ev '{session_id:"fx-1", cwd:$cwd, hook_event_name:"PostToolUse", tool_name:"Bash", tool_input:{command:"dotnet test"}, tool_response:{stdout:"Passed!  - Failed:     0, Passed:     3, Skipped:     0, Total:     3", stderr:"", interrupted:false}}' | hook PostToolUse
+          ev '{session_id:"fx-1", cwd:$cwd, hook_event_name:"SessionEnd", reason:"other"}' | hook SessionEnd
+          git add -A; git commit -qm "order type"
+          git ls-files .blackbox
+          test ! -e "$(git ls-files .blackbox/sessions)" # raw logs stay out of git on a new install
+          rm -rf .blackbox/sessions .blackbox/state     # what CI sees: summaries only
+
+      - name: Run the action (should pass)
+        id: pass
+        uses: ./
+        with:
+          working-directory: fixture
+          bbx-path: out-bbx/bbx
+          base: ${{ steps.fx.outputs.base }}
+          comment: "false"
+          report-artifact: "false"
+
+      - name: Check the passing report
+        env:
+          REPORT: ${{ steps.pass.outputs.report }}
+          PASSED: ${{ steps.pass.outputs.passed }}
+        run: |
+          set -euo pipefail
+          jq . "$REPORT"
+          test "$PASSED" = true
+          test "$(jq -r .schema "$REPORT")" = 1
+          test "$(jq -r .evidence "$REPORT")" = summaries
+          test "$(jq -r '.files[0].path + " " + .files[0].match' "$REPORT")" = "src/Order.cs exact"
+          test "$(jq -r '.sessions[0].verification' "$REPORT")" = VERIFIED
+          test "$(jq -r '.files[0].requirement_ids[0]' "$REPORT")" = ORD-12
+          test "$(jq '.findings | length' "$REPORT")" = 0
+
+      - name: A change after the last test run
+        run: |
+          set -euo pipefail
+          bbx="$GITHUB_WORKSPACE/out-bbx/bbx"; proj="$GITHUB_WORKSPACE/fixture"; cd "$proj"
+          hook() { CLAUDE_PROJECT_DIR="$proj" "$bbx" hook "$1"; }
+          ev() { jq -n --arg cwd "$proj" "$@"; }
+          ev '{session_id:"fx-2", cwd:$cwd, hook_event_name:"SessionStart", source:"startup"}' | hook SessionStart
+          ev '{session_id:"fx-2", cwd:$cwd, hook_event_name:"UserPromptSubmit", prompt:"ORD-12 add an id"}' | hook UserPromptSubmit
+          ev '{session_id:"fx-2", cwd:$cwd, hook_event_name:"PostToolUse", tool_name:"Bash", tool_input:{command:"dotnet test"}, tool_response:{stdout:"Passed!  - Failed:     0, Passed:     3, Skipped:     0, Total:     3", stderr:"", interrupted:false}}' | hook PostToolUse
+          printf 'public class Order { public int Id { get; set; } }\n' > src/Order.cs
+          ev --arg f "$proj/src/Order.cs" --rawfile c src/Order.cs \
+            '{session_id:"fx-2", cwd:$cwd, hook_event_name:"PostToolUse", tool_name:"Write", tool_input:{file_path:$f, content:$c}, tool_response:{type:"update"}}' | hook PostToolUse
+          ev '{session_id:"fx-2", cwd:$cwd, hook_event_name:"SessionEnd", reason:"other"}' | hook SessionEnd
+          git add -A; git commit -qm "order id"
+          rm -rf .blackbox/sessions .blackbox/state
+
+      - name: Run the action (should fail the fresh rule)
+        id: stale
+        uses: ./
+        with:
+          working-directory: fixture
+          bbx-path: out-bbx/bbx
+          base: ${{ steps.fx.outputs.base }}
+          comment: "false"
+          report-artifact: "false"
+          fail-on-check: "false"
+
+      - name: Check the failing report
+        env:
+          REPORT: ${{ steps.stale.outputs.report }}
+          PASSED: ${{ steps.stale.outputs.passed }}
+        run: |
+          set -euo pipefail
+          test "$PASSED" = false
+          test "$(jq -r '[.findings[] | select(.rule == "fresh" and .level == "fail")] | length' "$REPORT")" = 1
+          grep -q '### ✖ bbx check failed (fresh)' "$GITHUB_STEP_SUMMARY" || { cat "$GITHUB_STEP_SUMMARY"; exit 1; }

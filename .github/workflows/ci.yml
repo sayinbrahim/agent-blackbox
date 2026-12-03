@@ -24,6 +24,9 @@ jobs:
       - run: dotnet test -c Release --no-build
 
   aot:
+    permissions:
+      contents: read
+      pull-requests: write   # the dogfood step keeps its flight-report comment on the PR
     strategy:
       fail-fast: false
       matrix:
@@ -37,12 +40,15 @@ jobs:
       # Warnings are errors, so any AOT/trim warning fails this step.
       - run: dotnet publish src/Blackbox.Cli -c Release -o out
       - run: pwsh scripts/bench-hook.ps1 -Bbx out/bbx -Runs 50
-      # Dogfood the GitHub Action (action.yml) with the binary built above, against this repo's own recordings.
+      # Dogfood the GitHub Action (action.yml) with the binary built above, against this repo's own evidence.
+      # One OS posts the pull request comment and uploads the reports; the others only check.
       - name: bbx check (this repo's action)
         uses: ./
         with:
           bbx-path: ${{ runner.os == 'Windows' && 'out/bbx.exe' || 'out/bbx' }}
           require-tests: "true"
+          comment: ${{ matrix.os == 'ubuntu-latest' }}
+          report-artifact: ${{ matrix.os == 'ubuntu-latest' }}
 
   vscode:
     runs-on: ubuntu-latest

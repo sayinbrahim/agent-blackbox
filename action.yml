@@ -1,22 +1,39 @@
 name: agent-blackbox check
-description: Hold AI-written code to traceability and test rules with bbx check, using the recordings in .blackbox/.
+description: Requirement-to-test traceability for AI-written code. Checks a pull request against bbx's recorded evidence and posts a flight report.
 author: sayinbrahim
 branding:
   icon: shield
   color: orange
 
+# Use with `on: pull_request` (never pull_request_target: that runs with write access on code from forks).
+# Needs `permissions: pull-requests: write` to comment; without it, or on a fork's PR, the report goes to the job summary only.
 inputs:
+  fail-on-check:
+    description: "true: fail the job when bbx check fails a rule."
+    default: "true"
+  comment:
+    description: "true: keep one flight-report comment on the pull request up to date."
+    default: "true"
+  report-artifact:
+    description: "true: upload the reports (Markdown, JSON, RTM, and HTML where raw logs exist) as an artifact."
+    default: "true"
+  rtm:
+    description: "true: include the requirements traceability matrix."
+    default: "true"
+  base:
+    description: Check what changed since the merge base with this ref. Default on pull requests is the PR's base commit; elsewhere every recorded session is checked.
+    default: ""
+  head:
+    description: The end of the range. Default on pull requests is the PR's head commit, elsewhere HEAD.
+    default: ""
   require-trace:
-    description: Regex for requirement IDs, e.g. "REQ-\d+". Every AI-written line must trace to a prompt that names one. Empty = rule off.
+    description: "Legacy (0.2-0.3): requirement ID regex; makes the requirement rule fail."
     default: ""
   require-tests:
-    description: "true: every session that changed source with AI code must have run tests or changed a test file."
+    description: "Legacy (0.2-0.3): true makes the tests rule fail."
     default: "false"
-  base:
-    description: Check what changed since the merge base with this ref. Default on pull requests is origin/<base branch>; elsewhere every recorded session is checked.
-    default: ""
   version:
-    description: bbx release to download (e.g. 0.3.0). Default is the tag this action is used at, or the latest release.
+    description: bbx release to download (e.g. 0.4.0). Default is the tag this action is used at, or the latest release. 0.4.0 or later (checksums).
     default: ""
   bbx-path:
     description: Use this bbx binary instead of downloading one.
@@ -24,6 +41,17 @@ inputs:
   working-directory:
     description: Directory that contains .blackbox/.
     default: "."
+  token:
+    description: Token for downloading bbx and commenting.
+    default: ${{ github.token }}
+
+outputs:
+  passed:
+    description: "true when bbx check passed (warnings allowed)."
+    value: ${{ steps.check.outputs.passed }}
+  report:
+    description: Path of bbx check's JSON report (schema 1).
+    value: ${{ steps.check.outputs.report }}
 
 runs:
   using: composite
@@ -32,7 +60,7 @@ runs:
       id: bbx
       shell: bash
       env:
-        GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ inputs.token }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_BBX: ${{ inputs.bbx-path }}
         ACTION_REF: ${{ github.action_ref }}
@@ -54,13 +82,17 @@ runs:
         elif [[ "$ACTION_REF" == v[0-9]* ]]; then tag="$ACTION_REF"
         fi
         dir="$RUNNER_TEMP/bbx"; rm -rf "$dir"; mkdir -p "$dir"
-        gh release download $tag --repo sayinbrahim/agent-blackbox --pattern "bbx-*-$rid.$ext" --dir "$dir"
+        gh release download $tag --repo sayinbrahim/agent-blackbox --pattern "bbx-*-$rid.$ext" --pattern SHA256SUMS --dir "$dir" \
+          || { echo "Could not download bbx and SHA256SUMS for ${tag:-the latest release}. Releases before 0.4.0 have no checksums: use version 0.4.0 or later, or bbx-path." >&2; exit 1; }
         cd "$dir"
+        # Never run a binary that doesn't match the release's checksum file.
+        if command -v sha256sum >/dev/null; then sha256sum -c --ignore-missing SHA256SUMS; else shasum -a 256 -c --ignore-missing SHA256SUMS; fi
         if [ "$ext" = zip ]; then pwsh -NoProfile -Command 'Expand-Archive -Path (Get-Item bbx-*.zip) -DestinationPath .'; exe=bbx.exe; else tar -xzf bbx-*.tar.gz; exe=bbx; fi
         chmod +x "$exe" 2>/dev/null || true
         echo "path=$dir/$exe" >> "$GITHUB_OUTPUT"
 
     - name: bbx check
+      id: check
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -68,29 +100,96 @@ runs:
         INPUT_TRACE: ${{ inputs.require-trace }}
         INPUT_TESTS: ${{ inputs.require-tests }}
         INPUT_BASE: ${{ inputs.base }}
-        PR_BASE: ${{ github.base_ref }}
+        INPUT_HEAD: ${{ inputs.head }}
+        INPUT_RTM: ${{ inputs.rtm }}
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
         NO_COLOR: "1"
       run: |
         set -uo pipefail
         "$BBX" --version
-        base="$INPUT_BASE"
-        if [ -z "$base" ] && [ -n "$PR_BASE" ]; then base="origin/$PR_BASE"; fi
+        out="$RUNNER_TEMP/bbx-report"; rm -rf "$out"; mkdir -p "$out"
+        base="${INPUT_BASE:-$PR_BASE}"
+        head="${INPUT_HEAD:-${PR_HEAD:-HEAD}}"
         if [ -n "$base" ]; then
-          # merge-base needs history: unshallow a default checkout and make sure the base branch is there.
+          # merge-base needs history: unshallow a default checkout and make sure both ends of the range are here.
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --no-tags --unshallow origin; fi
-          if [[ "$base" == origin/* ]]; then git fetch --quiet --no-tags origin "+refs/heads/${base#origin/}:refs/remotes/$base"; fi
+          for ref in "$base" "$head"; do
+            git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || git fetch --quiet --no-tags origin "$ref" || true
+          done
         fi
-        args=(check)
+        args=(check --head "$head")
+        [ -n "$base" ] && args+=(--base "$base")
         [ -n "$INPUT_TRACE" ] && args+=(--require-trace "$INPUT_TRACE")
         [ "$INPUT_TESTS" = true ] && args+=(--require-tests)
-        [ -n "$base" ] && args+=(--base "$base")
-        "$BBX" "${args[@]}" > "$RUNNER_TEMP/bbx-check.txt" 2>&1
+        "$BBX" "${args[@]}" --format json -o "$out/check.json" >/dev/null
         code=$?
-        cat "$RUNNER_TEMP/bbx-check.txt"
+        "$BBX" "${args[@]}" --format md -o "$out/check.md" >/dev/null
+        "$BBX" "${args[@]}" --format text
+        if [ "$INPUT_RTM" = true ]; then
+          rtm=(rtm --head "$head")
+          [ -n "$base" ] && rtm+=(--base "$base")
+          "$BBX" "${rtm[@]}" -o "$out/rtm.md" >/dev/null && "$BBX" "${rtm[@]}" --format csv -o "$out/rtm.csv" >/dev/null || true
+        fi
+        # Full HTML reports where the raw logs are here (usually not in CI: summaries only).
+        if [ -f "$out/check.json" ]; then
+          for id in $(jq -r '.sessions[].id' "$out/check.json"); do "$BBX" report "$id" -o "$out/report-${id:0:8}.html" >/dev/null 2>&1 || true; done
+        fi
+        if [ "$code" -ge 2 ] || [ ! -f "$out/check.json" ]; then
+          echo "bbx check could not run (exit $code)." >&2
+          exit "$code"
+        fi
+        echo "passed=$([ "$code" -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        echo "report=$out/check.json" >> "$GITHUB_OUTPUT"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        echo "dir=$out" >> "$GITHUB_OUTPUT"
+
+    - name: Upload the reports
+      id: upload
+      if: inputs.report-artifact == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: bbx-flight-report${{ runner.os != 'Linux' && format('-{0}', runner.os) || '' }}
+        path: ${{ steps.check.outputs.dir }}
+        if-no-files-found: ignore
+
+    - name: Flight report
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        OUT: ${{ steps.check.outputs.dir }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        PR: ${{ github.event.pull_request.number }}
+        ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+      run: |
+        set -uo pipefail
+        body="$OUT/comment.md"
         {
-          echo "### agent-blackbox check"
-          echo '```'
-          cat "$RUNNER_TEMP/bbx-check.txt"
-          echo '```'
-        } >> "$GITHUB_STEP_SUMMARY"
-        exit $code
+          echo "<!-- bbx-flight-report -->"
+          cat "$OUT/check.md"
+          if [ -s "$OUT/rtm.md" ]; then
+            printf '\n<details><summary>Requirements traceability</summary>\n\n'
+            cat "$OUT/rtm.md"
+            printf '\n</details>\n'
+          fi
+          [ -n "$ARTIFACT_URL" ] && printf '\nReports: [bbx-flight-report](%s)\n' "$ARTIFACT_URL"
+        } > "$body"
+        # GitHub comments stop at 65536 characters.
+        if [ "$(wc -c < "$body")" -gt 60000 ]; then head -c 60000 "$body" > "$body.cut" && printf '\n\n… cut; the full report is in the artifact.\n' >> "$body.cut" && mv "$body.cut" "$body"; fi
+        cat "$body" >> "$GITHUB_STEP_SUMMARY"
+        if [ "$INPUT_COMMENT" != true ] || [ -z "$PR" ]; then exit 0; fi
+        # One sticky comment, found by its marker and only among comments this workflow's bot wrote.
+        id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+          --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- bbx-flight-report -->"))) | .id' 2>/dev/null | head -1)
+        if [ -n "$id" ]; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$body" >/dev/null
+        else
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$body" >/dev/null
+        fi || echo "::notice::bbx could not comment on the pull request (a fork's PR, or no pull-requests: write). The report is in the job summary."
+
+    - name: Result
+      if: inputs.fail-on-check == 'true'
+      shell: bash
+      env:
+        CODE: ${{ steps.check.outputs.code }}
+      run: exit "${CODE:-0}"
