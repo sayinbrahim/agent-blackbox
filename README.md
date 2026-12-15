@@ -45,7 +45,7 @@ bbx init        # creates .blackbox/ and adds Claude Code hooks
 
 `BBX_VERSION` pins a release and `BBX_INSTALL_DIR` changes the folder (default `~/.local/bin`, or `%LOCALAPPDATA%\Programs\bbx`, which `install.ps1` adds to your user PATH unless `BBX_NO_MODIFY_PATH` is set). Read the scripts first if you'd rather: [install.sh](install.sh), [install.ps1](install.ps1).
 
-Then use Claude Code as usual. When you want to look:
+Run `bbx doctor` to check the setup. Then use Claude Code as usual. When you want to look:
 
 ```
 bbx timeline          # what happened in the latest session
@@ -87,6 +87,7 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 |---|---|
 | `bbx init [--local] [--private] [--guard] [--agent <name>]` | Creates `.blackbox/` and merges hooks into `.claude/settings.json` (`--local`: `settings.local.json` with this binary's absolute path). Keeps existing settings, backs them up first, and does nothing the second time. `--guard` also turns on the Stop gate and the pre-flight guard. `--agent codex\|cursor\|copilot` writes that agent's hook config instead (experimental, see below). |
 | `bbx init --uninstall` | Removes the bbx hooks. Leaves `.blackbox/` alone. |
+| `bbx doctor` | Checks that recording works here: valid config, bbx hooks in each agent config with any missing events, the hook binary reachable (on PATH or at its `--local` path), sessions recorded and the time of the last one, and hook errors in `.blackbox/errors.log`. Exit code 1 if a check failed. |
 | `bbx verify [--summary]` | Recomputes every hash chain and checks the chain heads anchored in git commits. Exit code 1 if a record was edited, deleted or reordered, or a log no longer matches its anchor. `--summary` also checks each evidence summary against its log. |
 | `bbx anchor [--install-hook [--local]]` | Prints `Blackbox-Head` trailers for the staged session logs, or installs the git hook that adds them to every commit. |
 | `bbx sessions` | Lists sessions with duration, prompts, tool calls, files, chain status and verification state. |
