@@ -341,6 +341,53 @@ public static class Readers
         return 0;
     }
 
+    private static readonly string[] AuditFiles = ["index.html", "audit.json", "rtm.csv", "SHA256SUMS"];
+
+    /// <summary>bbx audit: writes the evidence package to a folder. 0 when check passed and integrity holds, 1 otherwise; usage errors throw.</summary>
+    public static int Audit(string dir, CheckOptions options, string? output, TextWriter o)
+    {
+        var root = HookRecorder.FindRoot(dir) ?? throw new InvalidOperationException("No .blackbox/ found. Run 'bbx init' first.");
+        var config = BlackboxConfig.Load(Path.Combine(root, HookRecorder.DirName, "config.json"));
+        var report = Blackbox.Core.Audit.Build(root, config, options);
+        output ??= Path.Combine(dir, "bbx-audit-" + (report.HeadCommit is { Length: >= 10 } h ? h[..10] : "worktree"));
+        // Only an empty folder or an earlier package gets (over)written: never someone else's files.
+        if (Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any(e => !AuditFiles.Contains(Path.GetFileName(e))))
+        {
+            throw new InvalidOperationException($"{output} already has other files in it. Choose an empty folder with -o.");
+        }
+        Directory.CreateDirectory(output);
+
+        var now = DateTimeOffset.UtcNow;
+        var files = new List<(string Name, byte[] Bytes)>
+        {
+            ("audit.json", Indented(Blackbox.Core.Audit.Json(report, Program.Version, now))),
+            ("rtm.csv", Blackbox.Core.Rtm.Csv(report.Rtm)),
+        };
+        files.Add(("index.html", Encoding.UTF8.GetBytes(AuditHtml.Render(report, Program.Version, now, [.. AuditFiles]))));
+        foreach (var (name, bytes) in files)
+        {
+            File.WriteAllBytes(Path.Combine(output, name), bytes);
+        }
+        File.WriteAllText(Path.Combine(output, "SHA256SUMS"), Blackbox.Core.Audit.Sha256Sums(files), new UTF8Encoding(false));
+
+        o.WriteLine($"Check: {(report.Check.Passed ? "PASSED" : "FAILED")} ({report.Check.Findings.Count} finding(s))");
+        o.WriteLine($"Integrity: {(report.IntegrityOk ? "OK" : "BROKEN")} ({report.Chains.Count(c => c.Ok)}/{report.Chains.Count} chain(s) intact, {report.Anchors.Count} anchor(s))");
+        o.WriteLine($"Requirements: {report.Rtm.Rows.Count}; AI changes without one: {report.Rtm.Unlinked.Count}");
+        o.WriteLine($"Wrote {Path.Combine(output, "index.html")} (and audit.json, rtm.csv, SHA256SUMS)");
+        return report.Passed ? 0 : 1;
+    }
+
+    private static byte[] Indented(JsonObject json)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new System.Text.Json.Utf8JsonWriter(ms, new System.Text.Json.JsonWriterOptions { Indented = true }))
+        {
+            json.WriteTo(w);
+        }
+        ms.WriteByte((byte)'\n');
+        return ms.ToArray();
+    }
+
     public static int Export(string dir, string format, AgentTraceOptions options, string? output, TextWriter o)
     {
         if (format != "agent-trace")

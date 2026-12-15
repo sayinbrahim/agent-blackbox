@@ -310,6 +310,14 @@ public static class Program
         rtm.SetAction(r => CheckExit(() => Readers.Rtm(Environment.CurrentDirectory, new CheckOptions(r.GetValue(rtmBase), r.GetValue(rtmHead)!), r.GetValue(rtmFormat)!, r.GetValue(rtmOutput), Console.Out)));
         root.Subcommands.Add(rtm);
 
+        var auditBase = new Option<string?>("--base") { Description = "Audit what changed since the merge base with this ref (e.g. origin/main). Default: every recorded session." };
+        var auditHead = new Option<string>("--head") { Description = "The end of the range. Default: HEAD.", DefaultValueFactory = _ => "HEAD" };
+        var auditOutput = new Option<string?>("--output", "-o") { Description = "Folder to write the package to. Default: bbx-audit-<commit>." };
+        var audit = new Command("audit", "Write an evidence package for a change: check findings, requirements traceability, hash chain and anchor verification, and AI/human lines per changed file, as index.html, audit.json, rtm.csv and SHA256SUMS. Exit code 0 passed, 1 a check or integrity failure, 2 usage error.")
+            { auditBase, auditHead, auditOutput };
+        audit.SetAction(r => CheckExit(() => Readers.Audit(Environment.CurrentDirectory, new CheckOptions(r.GetValue(auditBase), r.GetValue(auditHead)!), r.GetValue(auditOutput), Console.Out)));
+        root.Subcommands.Add(audit);
+
         var exportFormat = new Option<string>("--format") { Description = "agent-trace (https://agent-trace.dev).", Required = true };
         var exportSession = new Option<string?>("--session") { Description = "Only lines from this session (id or prefix)." };
         var exportBase = new Option<string?>("--base") { Description = "Only files changed since the merge base with this ref." };

@@ -20,9 +20,12 @@ public static class Rtm
 
     private static readonly string[] Worst = ["FAILED", "STALE", "UNVERIFIED", "PARTIAL", "VERIFIED"];
 
-    public static RtmReport Build(string root, BlackboxConfig config, CheckOptions options)
+    public static RtmReport Build(string root, BlackboxConfig config, CheckOptions options) =>
+        Build(root, config, options, Checker.Run(root, config, options));
+
+    /// <summary>From a check report already run with the same options (bbx audit needs both).</summary>
+    public static RtmReport Build(string root, BlackboxConfig config, CheckOptions options, CheckReport report)
     {
-        var report = Checker.Run(root, config, options);
         var summaries = report.Sessions.ToDictionary(s => s.S("session")!, StringComparer.Ordinal);
         var rows = new List<RtmRow>();
         foreach (var id in report.Files.SelectMany(f => f.RequirementIds).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
