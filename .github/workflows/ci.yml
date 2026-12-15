@@ -50,6 +50,44 @@ jobs:
           comment: ${{ matrix.os == 'ubuntu-latest' }}
           report-artifact: ${{ matrix.os == 'ubuntu-latest' }}
 
+  # install.sh / install.ps1 against the published releases: latest, a pinned one, and one without SHA256SUMS that must fail.
+  install-scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh
+        if: runner.os != 'Windows'
+        run: |
+          set -eu
+          sh install.sh
+          ~/.local/bin/bbx --version
+          BBX_VERSION=v0.4.0 BBX_INSTALL_DIR="$RUNNER_TEMP/pinned" sh install.sh
+          "$RUNNER_TEMP/pinned/bbx" --version | grep -q '^0\.4\.0'
+          if BBX_VERSION=0.3.0 BBX_INSTALL_DIR="$RUNNER_TEMP/old" sh install.sh; then echo "0.3.0 has no checksums and must fail" >&2; exit 1; fi
+          test ! -e "$RUNNER_TEMP/old/bbx"
+      - name: install.ps1 (Windows PowerShell 5.1, piped like the README)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          & "$env:LOCALAPPDATA\Programs\bbx\bbx.exe" --version
+          if (-not ([Environment]::GetEnvironmentVariable('Path','User') -split ';' -contains "$env:LOCALAPPDATA\Programs\bbx")) { throw 'not added to user PATH' }
+      - name: install.ps1 (PowerShell 7, pinned and old)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:BBX_NO_MODIFY_PATH = '1'
+          $env:BBX_VERSION = '0.4.0'; $env:BBX_INSTALL_DIR = "$env:RUNNER_TEMP\pinned"
+          ./install.ps1
+          if (-not ((& "$env:RUNNER_TEMP\pinned\bbx.exe" --version) -like '0.4.0*')) { throw 'wrong version' }
+          $env:BBX_VERSION = '0.3.0'; $env:BBX_INSTALL_DIR = "$env:RUNNER_TEMP\old"
+          $failed = $false; try { ./install.ps1 } catch { $failed = $true }
+          if (-not $failed -or (Test-Path "$env:RUNNER_TEMP\old\bbx.exe")) { throw '0.3.0 has no checksums and must fail' }
+
   vscode:
     runs-on: ubuntu-latest
     defaults:

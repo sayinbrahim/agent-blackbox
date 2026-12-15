@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `install.sh` (Linux x64, macOS) and `install.ps1` (Windows x64): one-line install of the native binary from a GitHub release, no .NET needed. They check the archive against the release's `SHA256SUMS` and install nothing on a mismatch. `BBX_VERSION`, `BBX_INSTALL_DIR`, and on Windows `BBX_NO_MODIFY_PATH`. CI runs both against the published releases.
+
 ## [0.4.1] - 2026-12-03
 
 ### Changed
