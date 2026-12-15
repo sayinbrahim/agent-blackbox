@@ -300,7 +300,12 @@ public class GuardEndToEndTests
     {
         using var p = new TempProject();
         Assert.Equal((0, ""), Run(p.Root, Input(p.Root, "git push --force")));
-        Assert.Equal((0, ""), Run(p.Root, "{ broken"));
+
+        // Bad input in a project without .blackbox/ would log to the current directory's, which in a test run is this repo's.
+        using var q = new TempProject();
+        Installer.Install(q.Root, false, false, null, guard: true);
+        Assert.Equal((0, ""), Run(q.Root, "{ broken"));
+        Assert.Contains("JsonReaderException", File.ReadAllText(q.Path(".blackbox", "errors.log")));
     }
 
     [Fact]
