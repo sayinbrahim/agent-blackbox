@@ -159,6 +159,14 @@ public static class HtmlReport
         return sb.Append("</tbody></table></div>").ToString();
     }
 
+    /// <summary>The template up to and including &lt;body&gt;: its &lt;head&gt; and styles, for other pages that should look the same.</summary>
+    internal static string Head(string title)
+    {
+        var t = Template();
+        var end = t.IndexOf("<body>", StringComparison.Ordinal) + "<body>".Length;
+        return t[..end].Replace("{{TITLE}}", E(title));
+    }
+
     private static string Template()
     {
         if (_template is null)
