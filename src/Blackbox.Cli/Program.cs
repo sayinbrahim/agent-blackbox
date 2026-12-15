@@ -253,6 +253,10 @@ public static class Program
         anchor.SetAction(r => Anchor(Environment.CurrentDirectory, r.GetValue(messageFile), r.GetValue(installHook), r.GetValue(anchorLocal)));
         root.Subcommands.Add(anchor);
 
+        var doctor = new Command("doctor", "Check that recording works here: hooks installed, bbx reachable, sessions recorded, hook errors. Exit code 1 if a check failed.");
+        doctor.SetAction(_ => Guard(() => Doctor.Run(Environment.CurrentDirectory, Console.Out)));
+        root.Subcommands.Add(doctor);
+
         var sessions = new Command("sessions", "List recorded sessions.");
         sessions.SetAction(_ => Guard(() => Readers.Sessions(Environment.CurrentDirectory, Console.Out, Ansi.Auto())));
         root.Subcommands.Add(sessions);

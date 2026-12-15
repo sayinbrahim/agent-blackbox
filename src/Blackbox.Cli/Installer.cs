@@ -17,6 +17,15 @@ public static partial class Installer
     private const int HookTimeoutSeconds = 5;
     public const string GuardMatcher = "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit";
 
+    /// <summary>The recording events bbx installs for an agent (guard hooks not included).</summary>
+    internal static string[] EventsFor(string agent) => agent switch
+    {
+        "codex" => CodexEvents,
+        "cursor" => CursorEvents,
+        "copilot" => CopilotEvents,
+        _ => Events,
+    };
+
     /// <summary>Hook config files bbx may write, relative to the project root. Claude Code's local file is chosen by --local.</summary>
     public static string ConfigPath(string root, string agent, bool local) => agent switch
     {
@@ -275,7 +284,7 @@ public static partial class Installer
 
     public static bool IsGuard(JsonNode? hook) => CommandOf(hook) is { } cmd && GuardCommand().IsMatch(cmd);
 
-    private static string? CommandOf(JsonNode? hook) =>
+    internal static string? CommandOf(JsonNode? hook) =>
         (hook?["command"] ?? hook?["bash"]) is JsonValue v && v.TryGetValue<string>(out var cmd) ? cmd : null;
 
     [GeneratedRegex(@"bbx(?:\.exe)?""?\s+(?:hook\s+\w+|guard)(?:\s+--agent\s+[\w-]+)?\s*$", RegexOptions.IgnoreCase)]
@@ -284,7 +293,7 @@ public static partial class Installer
     [GeneratedRegex(@"bbx(?:\.exe)?""?\s+guard(?:\s+--agent\s+[\w-]+)?\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex GuardCommand();
 
-    private static JsonObject LoadSettings(string path)
+    internal static JsonObject LoadSettings(string path)
     {
         if (!File.Exists(path))
         {
@@ -346,7 +355,7 @@ public static partial class Installer
         return true;
     }
 
-    private static bool OnPath() =>
+    internal static bool OnPath() =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Any(d => File.Exists(Path.Combine(d, "bbx")) || File.Exists(Path.Combine(d, "bbx.exe")));
 
