@@ -29,11 +29,21 @@ Agents now write a large share of our code, and none of it leaves a record. Nobo
 
 ## Quick start
 
+Install the native binary (no .NET needed; Linux x64, macOS, Windows x64). The script checks it against the release's `SHA256SUMS`:
+
 ```
-dotnet tool install -g AgentBlackbox    # needs the .NET 10 SDK; or grab a binary from Releases
-bbx init                                # in your project: creates .blackbox/ and adds Claude Code hooks
-                                        # Codex, Cursor or Copilot CLI: bbx init --agent codex|cursor|copilot
+curl -fsSL https://raw.githubusercontent.com/sayinbrahim/agent-blackbox/main/install.sh | sh     # Linux, macOS
+irm https://raw.githubusercontent.com/sayinbrahim/agent-blackbox/main/install.ps1 | iex          # Windows PowerShell
 ```
+
+Or, with the .NET 10 SDK: `dotnet tool install -g AgentBlackbox`. Then, in your project:
+
+```
+bbx init        # creates .blackbox/ and adds Claude Code hooks
+                # Codex, Cursor or Copilot CLI: bbx init --agent codex|cursor|copilot
+```
+
+`BBX_VERSION` pins a release and `BBX_INSTALL_DIR` changes the folder (default `~/.local/bin`, or `%LOCALAPPDATA%\Programs\bbx`, which `install.ps1` adds to your user PATH unless `BBX_NO_MODIFY_PATH` is set). Read the scripts first if you'd rather: [install.sh](install.sh), [install.ps1](install.ps1).
 
 Then use Claude Code as usual. When you want to look:
 
