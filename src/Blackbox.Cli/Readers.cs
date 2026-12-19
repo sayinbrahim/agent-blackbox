@@ -419,14 +419,27 @@ public static class Readers
     {
         var (root, config, sessions) = Open(dir);
         var targets = session is null ? sessions.Where(s => s.Records.Count > 0).ToList() : [SessionLog.Find(sessions, session)];
+        using var key = SummarySigning.LoadPrivateKey(SummarySigning.PrivateKeyPath());
         foreach (var s in targets)
         {
-            o.WriteLine($"Wrote {Path.GetRelativePath(root, Summaries.Write(root, s, config)).Replace('\\', '/')}");
+            o.WriteLine($"Wrote {Path.GetRelativePath(root, Summaries.Write(root, s, config, key)).Replace('\\', '/')}");
         }
         if (targets.Count == 0)
         {
             o.WriteLine("No recorded sessions yet.");
         }
+        return 0;
+    }
+
+    public static int Keygen(string dir, string name, TextWriter o)
+    {
+        var (root, _, _) = Open(dir);
+        var path = SummarySigning.PrivateKeyPath();
+        using var key = SummarySigning.LoadOrCreatePrivateKey(path, out var created);
+        var pub = SummarySigning.WritePublicKey(root, name, key);
+        o.WriteLine(created ? $"Created your signing key: {path} (keep it private, never commit it)" : $"Using your existing signing key: {path}");
+        o.WriteLine($"Wrote {Path.GetRelativePath(root, pub).Replace('\\', '/')}. Commit it and merge it to the base branch; bbx check trusts only keys that are already there.");
+        o.WriteLine("Summaries are signed from now on. To require it in CI, set \"signature\": \"fail\" under \"check\" in .blackbox/config.json.");
         return 0;
     }
 

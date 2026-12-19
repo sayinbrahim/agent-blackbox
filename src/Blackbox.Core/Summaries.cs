@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -6,7 +7,7 @@ namespace Blackbox.Core;
 /// <summary>
 /// Evidence summaries: .blackbox/summaries/&lt;session&gt;.json, small and prompt-free, so a team can commit them while the raw logs
 /// stay local. They are what <c>bbx check</c> reads in CI. A summary can't be verified without its raw log
-/// (<see cref="Verify"/>) and can be edited by hand; it answers "is there evidence, and is it fresh?", not "was it forged?".
+/// (<see cref="Verify"/>); a signature (<see cref="SummarySigning"/>) shows who vouches for it and that it wasn't edited since.
 /// </summary>
 public static class Summaries
 {
@@ -120,12 +121,17 @@ public static class Summaries
     public static string PathFor(string root, string session) =>
         Path.Combine(root, HookRecorder.DirName, DirName, SessionStore.SafeId(session) + ".json");
 
-    public static string Write(string root, SessionLog s, BlackboxConfig config)
+    public static string Write(string root, SessionLog s, BlackboxConfig config, ECDsa? key = null)
     {
         var path = PathFor(root, s.Id);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, Build(s, config).ToJsonString() + "\n", Utf8NoBom);
+        var summary = Build(s, config);
+        if (key is not null)
+        {
+            SummarySigning.Sign(summary, key);
+        }
+        File.WriteAllText(tmp, summary.ToJsonString() + "\n", Utf8NoBom);
         File.Move(tmp, path, overwrite: true);
         return path;
     }

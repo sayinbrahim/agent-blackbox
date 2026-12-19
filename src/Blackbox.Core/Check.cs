@@ -55,11 +55,11 @@ public sealed record CheckReport(
 /// <c>bbx check</c>: rules over evidence summaries (built from raw logs where they exist, read from .blackbox/summaries where not).
 /// fresh: a session behind the change ended STALE or FAILED. requirement: no ID in the prompts behind a file, the session's branch
 /// or the commits that changed it. tests: no passing test run after the session's last edit of a source file. unrecorded: a changed
-/// source file no recorded session explains. Integrity problems (broken chain, summary that disagrees with its log) always fail.
+/// source file no recorded session explains. signature: no summary signed by a trusted key. Integrity problems (broken chain, summary that disagrees with its log or was edited after signing) always fail.
 /// </summary>
 public static partial class Checker
 {
-    public static readonly string[] RuleNames = ["fresh", "requirement", "tests", "unrecorded"];
+    public static readonly string[] RuleNames = ["fresh", "requirement", "tests", "unrecorded", "signature"];
 
     public static Dictionary<string, string> Rules(BlackboxConfig config, string? legacyTrace = null, bool legacyTests = false)
     {
@@ -74,7 +74,7 @@ public static partial class Checker
         }
         return rules;
 
-        static string Default(string rule) => rule switch { "fresh" => "fail", "unrecorded" => "off", _ => "warn" };
+        static string Default(string rule) => rule switch { "fresh" => "fail", "unrecorded" or "signature" => "off", _ => "warn" };
     }
 
     public static RequirementExtractor Extractor(BlackboxConfig config, string? legacyTrace = null) =>
@@ -205,7 +205,42 @@ public static partial class Checker
             Add("fresh", null, Short(s.S("session")), $"Session {Short(s.S("session"))} ended {s.S("verification")}: {(s.S("verification") == "STALE" ? "source changed after the last passing test run" : "the last test run failed")}.");
         }
 
-        var order = new[] { "integrity", "fresh", "requirement", "tests", "unrecorded" };
+        // Summaries used without their raw log, and raw logs that came in with the change: their chain can be recomputed by anyone,
+        // so a committed log needs a signed summary that covers all of it. A developer's own uncommitted log needs none.
+        var committedLogs = options.Base is null || rules["signature"] == "off" ? [] : Investigator
+            .Git(root, "ls-tree", "-r", "--name-only", options.Head, "--", $"{HookRecorder.DirName}/sessions/")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => Path.GetFileName(f)).ToHashSet(StringComparer.Ordinal);
+        IReadOnlyDictionary<string, string>? trusted = null;
+        foreach (var s in inScope)
+        {
+            var sessionId = SessionStore.SafeId(s.S("session"));
+            var id = Short(sessionId);
+            var log = byId.GetValueOrDefault(sessionId);
+            if (log is not null && !committedLogs.Contains(Path.GetFileName(log.File)))
+            {
+                continue;
+            }
+            var summary = log is null ? s : committed.FirstOrDefault(c => SessionStore.SafeId(c.S("session")) == sessionId);
+            var signature = summary is null ? new("unsigned") : SummarySigning.Check(summary, trusted ??= SummarySigning.TrustedKeys(root, mergeBase));
+            if (signature.State == "invalid")
+            {
+                findings.Add(new("integrity", "fail", null, id, $"Summary {id} was changed after {signature.Signer} signed it."));
+            }
+            else if (signature.State == "unknown")
+            {
+                Add("signature", null, id, $"Summary {id} is signed by a key that is not trusted{(mergeBase is null ? "" : " on the base branch")}.");
+            }
+            else if (signature.State == "unsigned")
+            {
+                Add("signature", null, id, $"Session {id} has no signed summary ('bbx keygen' sets up signing).");
+            }
+            else if (log is not null && summary.O("chain").I("records") != log.Records.Count)
+            {
+                Add("signature", null, id, $"Session {id}: the committed log has records its signed summary does not cover ('bbx summarize' signs it again).");
+            }
+        }
+
+        var order = new[] { "integrity", "fresh", "requirement", "tests", "unrecorded", "signature" };
         return new(evidence, options.Base, options.Head, mergeBase, rules,
             [.. findings.OrderBy(f => System.Array.IndexOf(order, f.Rule)).ThenBy(f => f.File, StringComparer.Ordinal)],
             files, [.. inScope.OrderBy(s => s.S("start"), StringComparer.Ordinal)]);

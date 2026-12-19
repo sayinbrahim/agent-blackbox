@@ -39,6 +39,7 @@ Codex CLI, Cursor and Copilot CLI are supported experimentally (`bbx init --agen
 | `bbx export --format agent-trace` | An Agent Trace record of the lines bbx attributes to the agent. |
 | `bbx verify [--summary]` | Recomputes the hash chains and checks anchored chain heads. |
 | `bbx summarize` | Prompt-free evidence summaries for CI. |
+| `bbx keygen --name <you>` | Sets up signed evidence summaries. |
 | `bbx investigate --commit <sha>` | The sessions behind a commit, with the test evidence at commit time. |
 
 The hash chain is tamper-evident, not tamper-proof. The requirement rule checks that an ID was mentioned, not that the code meets the requirement.

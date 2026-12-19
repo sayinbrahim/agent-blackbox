@@ -241,7 +241,7 @@ public static class Program
         }));
         root.Subcommands.Add(init);
 
-        var verifySummary = new Option<bool>("--summary") { Description = "Also check that each evidence summary matches its session log." };
+        var verifySummary = new Option<bool>("--summary") { Description = "Also check that each evidence summary matches its session log, and who signed it." };
         var verify = new Command("verify", "Recompute the hash chain of every session and check the chain heads anchored in git commits. Exit code 1 on any mismatch.") { verifySummary };
         verify.SetAction(r => Verify(Environment.CurrentDirectory, r.GetValue(verifySummary)));
         root.Subcommands.Add(verify);
@@ -332,6 +332,11 @@ public static class Program
         summarize.SetAction(r => Guard(() => Readers.Summarize(Environment.CurrentDirectory, r.GetValue(summarizeSession), Console.Out)));
         root.Subcommands.Add(summarize);
 
+        var keyName = new Option<string>("--name") { Description = "Who this key belongs to; the public key's file name.", Required = true };
+        var keygen = new Command("keygen", "Set up signed evidence summaries: create your private key (~/.bbx/signing-key.pem, or BBX_SIGNING_KEY) if there is none, and write its public key to .blackbox/keys/ for the team.") { keyName };
+        keygen.SetAction(r => Guard(() => Readers.Keygen(Environment.CurrentDirectory, r.GetValue(keyName)!, Console.Out)));
+        root.Subcommands.Add(keygen);
+
         var hook = new Command("hook","Record one Claude Code hook event from stdin (called by Claude Code).") { new Argument<string>("event") };
         root.Subcommands.Add(hook); // listed for --help; handled by the fast path in Main
 
@@ -377,14 +382,23 @@ public static class Program
         {
             var logs = SessionLog.LoadAll(root).ToDictionary(l => SessionStore.SafeId(l.Id), StringComparer.Ordinal);
             var all = Summaries.Load(root);
+            var trusted = SummarySigning.TrustedKeys(root, commit: null);
             foreach (var s in all)
             {
                 var id = SessionStore.SafeId(s.S("session"));
                 var problem = logs.TryGetValue(id, out var log) ? Summaries.Verify(s, log) : "no session log here to check it against";
                 Console.WriteLine(problem is null ? $"OK    Summary {id}" : $"{(log is null ? "SKIP" : "FAIL")}  Summary {id}: {problem}");
-                badSummaries += problem is not null && log is not null ? 1 : 0;
+                var signature = SummarySigning.Check(s, trusted);
+                Console.WriteLine(signature.State switch
+                {
+                    "valid" => $"      signed by {signature.Signer}",
+                    "invalid" => $"FAIL  Summary {id}: changed after {signature.Signer} signed it",
+                    "unknown" => "      signed by a key that is not in .blackbox/keys/",
+                    _ => "      not signed",
+                });
+                badSummaries += (problem is not null && log is not null) || signature.State == "invalid" ? 1 : 0;
             }
-            Console.WriteLine($"{all.Count} summary(ies) checked, {badSummaries} disagree with their logs.");
+            Console.WriteLine($"{all.Count} summary(ies) checked, {badSummaries} failed.");
         }
         return broken == 0 && mismatched.Count == 0 && badSummaries == 0 ? 0 : 1;
     }

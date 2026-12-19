@@ -88,7 +88,7 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 | `bbx init [--local] [--private] [--guard] [--agent <name>]` | Creates `.blackbox/` and merges hooks into `.claude/settings.json` (`--local`: `settings.local.json` with this binary's absolute path). Keeps existing settings, backs them up first, and does nothing the second time. `--guard` also turns on the Stop gate and the pre-flight guard. `--agent codex\|cursor\|copilot` writes that agent's hook config instead (experimental, see below). |
 | `bbx init --uninstall` | Removes the bbx hooks. Leaves `.blackbox/` alone. |
 | `bbx doctor` | Checks that recording works here: valid config, bbx hooks in each agent config with any missing events, the hook binary reachable (on PATH or at its `--local` path), sessions recorded and the time of the last one, and hook errors in `.blackbox/errors.log`. Exit code 1 if a check failed. |
-| `bbx verify [--summary]` | Recomputes every hash chain and checks the chain heads anchored in git commits. Exit code 1 if a record was edited, deleted or reordered, or a log no longer matches its anchor. `--summary` also checks each evidence summary against its log. |
+| `bbx verify [--summary]` | Recomputes every hash chain and checks the chain heads anchored in git commits. Exit code 1 if a record was edited, deleted or reordered, or a log no longer matches its anchor. `--summary` also checks each evidence summary against its log and shows who signed it. |
 | `bbx anchor [--install-hook [--local]]` | Prints `Blackbox-Head` trailers for the staged session logs, or installs the git hook that adds them to every commit. |
 | `bbx sessions` | Lists sessions with duration, prompts, tool calls, files, chain status and verification state. |
 | `bbx timeline [session]` | Prompts and the actions they led to, with failures and warnings. Honors `NO_COLOR`. |
@@ -99,7 +99,8 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 | `bbx rtm [--base <ref>] [--head <ref>] [--format md\|csv\|json] [-o file]` | Requirements traceability matrix: each requirement ID with its sessions, files, test evidence, status and commits. CSV opens in Excel. |
 | `bbx audit [--base <ref>] [--head <ref>] [-o <dir>]` | Writes an evidence package for a change to a folder: `index.html` (one page for a reviewer or auditor: check findings, requirements traceability, AI and human lines per changed file, hash chain and anchor verification), `audit.json`, `rtm.csv` and `SHA256SUMS` (check it with `sha256sum -c SHA256SUMS`). Exit code 0 passed, 1 a check or integrity failure, 2 usage error. It collects evidence; it is not a certification artifact. |
 | `bbx export --format agent-trace [--session <id>] [--base <ref>] [-o file]` | An [Agent Trace](https://agent-trace.dev/) record of the lines bbx attributes to the agent. See [docs/AGENT-TRACE.md](docs/AGENT-TRACE.md). |
-| `bbx summarize [session]` | Writes prompt-free evidence summaries to `.blackbox/summaries/` for CI. Also done at every session end. |
+| `bbx summarize [session]` | Writes prompt-free evidence summaries to `.blackbox/summaries/` for CI. Also done at every session end. Signed if you have a key. |
+| `bbx keygen --name <you>` | Sets up signed summaries: a private key in `~/.bbx/` (or at `BBX_SIGNING_KEY`), its public key in `.blackbox/keys/`. Never replaces a key. |
 | `bbx hook <event> [--agent <name>]` | Called by the agent. Always exits 0 and prints nothing, so the recorder can't break the agent. The one exception is the opt-in Stop gate (below). |
 | `bbx guard [--agent <name>]` | Called by the agent before a tool runs, when the guard is installed. Exit code 2 blocks the call and tells the agent why. Any error allows the call. |
 
@@ -107,7 +108,7 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 
 ### `bbx check` in CI
 
-`bbx check --base origin/main` looks at what changed since the branch left `main`, finds the recorded sessions behind each changed file (`exact` when a session's last edit is the committed content, `likely` when a session edited it since the base), and applies four rules:
+`bbx check --base origin/main` looks at what changed since the branch left `main`, finds the recorded sessions behind each changed file (`exact` when a session's last edit is the committed content, `likely` when a session edited it since the base), and applies five rules:
 
 | Rule | Default | Fails when |
 |---|---|---|
@@ -115,8 +116,9 @@ Nothing leaves your machine. Before `bbx` writes a record, it redacts API keys, 
 | `requirement` | `warn` | No requirement ID in the prompts behind a file, in the session's branch name, or in the commits that changed it. |
 | `tests` | `warn` | The agent changed a source file and no passing test run (with at least `verification.min_tests` tests) came after its last edit. Touching a test file doesn't count. |
 | `unrecorded` | `off` | A changed source file matches no recorded agent edit. |
+| `signature` | `off` | A session behind the change has no evidence summary signed by a key that the base branch trusts. |
 
-Each rule is `off`, `warn` or `fail` under `check` in `.blackbox/config.json`. Without `--base`, every recorded session is checked. `--format md` is for a pull request comment, `--format json` (schema 1, stable) for tools. A broken hash chain, or a summary that disagrees with its log, always fails.
+Each rule is `off`, `warn` or `fail` under `check` in `.blackbox/config.json`. Without `--base`, every recorded session is checked. `--format md` is for a pull request comment, `--format json` (schema 1, stable) for tools. A broken hash chain, a summary that disagrees with its log, or one edited after a trusted key signed it, always fails.
 
 Requirement IDs come from `requirements.pattern`, by default `[A-Z][A-Z0-9]*-\d+(\.\d+)*`, which catches Jira-style `ORD-12` as well as `HLR-012` or `SRS-4.2.1`. It also catches things like `UTF-8`, so narrow it to your own prefixes (`"(ORD|HLR)-\d+"`). IDs are saved with each prompt even when `record_prompts` is `hash` or `off`, and shown next to the prompt in `timeline` and reports: `#2 · 15:40 [ORD-12] Make the retry count 5`.
 
@@ -125,7 +127,9 @@ What the rules show, and what they don't:
 - The requirement rule checks that an ID was mentioned, not that the code meets the requirement.
 - `unrecorded` is not an accusation. Code people write is normal; the rule only says there is no recording for it. It is off by default and meant for teams that want every change on record. Changes made with shell tools (`sed`, a heredoc) also show as unrecorded: there is no edit to match.
 
-**Evidence in CI without committing raw logs.** New installs keep `.blackbox/sessions/` out of git. At the end of every session bbx writes a summary to `.blackbox/summaries/<session>.json`: files and their hashes, requirement IDs, test runs (the test call only), the verification state, guard blocks and the chain head. It has no prompt text. Commit the summaries and CI can run the check. A summary can be edited by hand and can't be verified without its raw log: `bbx verify --summary`, where the log exists, says whether they agree. Installs from before 0.4 keep committing raw logs as before.
+**Evidence in CI without committing raw logs.** New installs keep `.blackbox/sessions/` out of git. At the end of every session bbx writes a summary to `.blackbox/summaries/<session>.json`: files and their hashes, requirement IDs, test runs (the test call only), the verification state, guard blocks and the chain head. It has no prompt text. Commit the summaries and CI can run the check. An unsigned summary can be edited by hand and can't be verified without its raw log: `bbx verify --summary`, where the log exists, says whether they agree. Installs from before 0.4 keep committing raw logs as before.
+
+**Signed summaries.** `bbx keygen --name <you>` creates a private key in `~/.bbx/` and writes its public key to `.blackbox/keys/<you>.pub`. From then on your summaries are signed (ECDSA P-256). Merge the public key to the base branch, then set `"signature": "fail"` under `check` to require signatures. With `--base`, `bbx check` takes the trusted keys from the merge base, so a pull request can't bring its own. A signature shows who vouches for a summary and that it wasn't edited since; the key's owner can still sign a false one. The rules themselves come from the pull request's `.blackbox/config.json`, so protect `.blackbox/config.json` and `.blackbox/keys/` with code owner review.
 
 ### CI and pull requests
 
@@ -299,7 +303,7 @@ Several tools record or gate what coding agents do. Each takes a different job, 
 | [whogitit](https://docs.rs/crate/whogitit/latest) | Line-level attribution for Claude Code in git notes, including which AI lines people changed later, with prompts in PR comments. | Tracks AI lines a human modified afterwards (three-way diff) and has retention and audit features. |
 | [doneguard](https://github.com/abranchesia/doneguard) | A Stop hook that runs your type checker, linter and related tests before the agent may finish. | It actually runs the checks, can start databases for them, and flags shortcuts such as `test.skip` or deleted tests. |
 | [TDD Guard](https://github.com/nizos/tdd-guard) / [Probity](https://github.com/nizos/probity) | Enforces test-first development: blocks edits that skip the failing test. | Judges how the code was written, not just whether tests ran. |
-| **bbx** | Evidence: what the agent ran and changed, in a hash-chained log, and whether the test evidence is still fresh. Requirement IDs from prompts, branches and commits, a traceability matrix, and a PR check built on both. | Requirement-to-test traceability and freshness. It doesn't run your tests at stop; it checks the evidence. Signing is not there yet (only chain heads anchored in commits), and only Claude Code is tested end to end. |
+| **bbx** | Evidence: what the agent ran and changed, in a hash-chained log, and whether the test evidence is still fresh. Requirement IDs from prompts, branches and commits, a traceability matrix, and a PR check built on both. | Requirement-to-test traceability and freshness. It doesn't run your tests at stop; it checks the evidence. Evidence summaries can be signed; single attributions are not. Only Claude Code is tested end to end. |
 
 bbx records evidence; attribution tools like Git AI record authorship. Both speak Agent Trace, so they can be used together.
 
@@ -352,7 +356,7 @@ Released: chain-head anchoring in commit trailers (0.2), the pre-flight guard, t
 Next:
 
 - Session memory: a short, framed summary of the session's evidence given to the agent at session start ([design notes](docs/design/session-memory.md)).
-- Signed and anchored evidence summaries, so CI can tell a forged summary from a real one.
+- Anchoring evidence summaries in commits, next to the chain heads.
 - Storing summaries in git notes as an alternative to committed files.
 - Running the Codex, Cursor and Copilot adapters against real sessions, and the VS Code extension on the Marketplace.
 

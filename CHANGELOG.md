@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Signed evidence summaries: `bbx keygen --name <you>` creates a private key in `~/.bbx/` and a public key in `.blackbox/keys/`; summaries are then signed (ECDSA P-256, no new dependency). `bbx check` has a `signature` rule (off by default) that requires a signature from a key the merge base already trusts, also for raw logs committed with the change. A summary edited after a trusted key signed it always fails. `bbx verify --summary` shows the signer.
+
 ## [0.5.0] - 2026-12-15
 
 Easier to install and to check, and one evidence package per change.
