@@ -31,7 +31,7 @@ public sealed class BlackboxConfig
     /// <summary>requirements.sources: where IDs count from (prompt, branch, commit).</summary>
     public IReadOnlyList<string> RequirementSources { get; init; } = ["prompt", "branch", "commit"];
 
-    /// <summary>check.{fresh,requirement,tests,unrecorded}: off, warn or fail. Missing means the default.</summary>
+    /// <summary>check.{fresh,requirement,tests,unrecorded,signature}: off, warn or fail. Missing means the default.</summary>
     public Dictionary<string, string> CheckRules { get; init; } = [];
 
     /// <summary>check.test_paths: globs for test files, on top of the naming convention.</summary>
@@ -86,7 +86,7 @@ public sealed class BlackboxConfig
           "guard": { "stop_gate": "off", "stop_gate_on_unverified": false, "max_blocks_per_change": 2, "disable": [], "rules": [] },
           "verification": { "min_tests": 1, "filtered_runs": "partial" },
           "requirements": { "pattern": "[A-Z][A-Z0-9]*-\\d+(\\.\\d+)*", "sources": ["prompt", "branch", "commit"] },
-          "check": { "fresh": "fail", "requirement": "warn", "tests": "warn", "unrecorded": "off", "test_paths": ["tests/**", "**/*Tests/**", "**/*.test.*", "**/*_test.*"] },
+          "check": { "fresh": "fail", "requirement": "warn", "tests": "warn", "unrecorded": "off", "signature": "off", "test_paths": ["tests/**", "**/*Tests/**", "**/*.test.*", "**/*_test.*"] },
           "storage": { "commit_summaries": true, "commit_raw_sessions": false }
         }
 

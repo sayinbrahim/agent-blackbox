@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -74,10 +75,22 @@ public static class HookRecorder
         {
             if (new SessionStore(Path.Combine(root, DirName)).FindSessionFile(ended.S("session") ?? "") is { } file)
             {
-                Summaries.Write(root, SessionLog.Load(file), config);
+                ECDsa? key = null;
+                try
+                {
+                    key = SummarySigning.LoadPrivateKey(SummarySigning.PrivateKeyPath());
+                }
+                catch (InvalidDataException ex)
+                {
+                    LogError(root, ex, now); // a broken key must not cost the summary: write it unsigned
+                }
+                using (key)
+                {
+                    Summaries.Write(root, SessionLog.Load(file), config, key);
+                }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException or CryptographicException)
         {
             LogError(root, ex, now);
         }
